@@ -52,7 +52,7 @@ and CHANGELOG `0.2.4`.
 
 ```bash
 npm install
-npx tsx cli.ts install   # auto-detects Claude Code + Codex CLI
+npx tsx cli.ts install   # auto-detects Claude Code, Codex CLI and grok-cli
 # For os, first enable pi-mcp-adapter@2.33.0 as exactly one explicit
 # global file/directory extension outside the autoextensions directory.
 # See "os adapter setup" below; keep host and installer environments aligned:
@@ -61,7 +61,7 @@ export PI_MCP_CONFIG_MODE=exclusive
 npx tsx cli.ts install --os
 npx tsx cli.ts start     # starts the broker
 
-# Open two sessions (any mix of Claude Code / Codex) — they auto-register
+# Open two sessions (any mix of Claude Code / Codex / grok) — they auto-register
 # In session A:
 #   "Create a pool called feature-x and invite the other session"
 # Messages flow automatically
@@ -298,14 +298,23 @@ cct/
 |---------|------------------------|------------------------|----------|
 | **Claude Code** | PreToolUse hook blocks | CronCreate polls every 60s | PID-based pidmap |
 | **Codex CLI** | PreToolUse hook blocks (JSON) | UserPromptSubmit injects context | Session-keyed peer + session-ID pidmap |
+| **grok-cli** | PreToolUse hook adds a non-blocking note once per unread state; one Stop gate per turn | Agent starts one persistent `monitor` (`monitor-grok.sh`); each new unread state wakes it | `grok:<GROK_SESSION_ID>` |
 | **os** | Actual DM bodies at safe boundaries; tools continue | Eligible chat DMs start open TUI/RPC sessions with bodies; pool-only waits for ordinary work | `os:<session id>` marker |
 
-`cct install` auto-detects Claude Code and Codex. Use `cct install --os` for os after installing pi-mcp-adapter separately; this writes `CCT_TOOL_SURFACE=compact` and `CCT_OS_INBOX_BODY=1`, with `lifecycle: keep-alive`, `directTools: true`, and `toolPrefix: none`. The os surface has two tools: zero-argument `cct_check_messages` and action dispatcher `cct`. Claude Code and Codex keep the 17-tool legacy surface. Compact tool descriptions and instructions are static to avoid cross-session identity leaks through the shared adapter cache; use `cct` with `action: status` for identity. Cross-runtime pools work across all three runtimes.
+`cct install` auto-detects Claude Code, Codex and grok-cli. Use `cct install --os` for os after installing pi-mcp-adapter separately; this writes `CCT_TOOL_SURFACE=compact` and `CCT_OS_INBOX_BODY=1`, with `lifecycle: keep-alive`, `directTools: true`, and `toolPrefix: none`. The os surface has two tools: zero-argument `cct_check_messages` and action dispatcher `cct`. Claude Code and Codex keep the 17-tool legacy surface. Compact tool descriptions and instructions are static to avoid cross-session identity leaks through the shared adapter cache; use `cct` with `action: status` for identity. Cross-runtime pools work across all four runtimes.
 
 Codex exposes `CODEX_THREAD_ID` in shell commands, but that value is not addressable by CCT peers and is normally absent from the MCP child's environment. CCT resolves Codex's root session from rollout transcripts, falling back to host identity when needed; duplicate MCP starts reclaim the same peer row. Use `cct_whoami` inside Claude/Codex or `cct` with `action: status` in os (or `cct whoami` in a shell) to get the CCT peer ID/name that other agents can invite or DM.
 
 The preserved OpenCode Phase 1 work covers identity plumbing. It is not a claim
 of complete OpenCode delivery, installer or feature support.
+
+### grok-cli
+
+`cct install --grok` writes `~/.grok/hooks/cct.json` (PreToolUse + Stop → `hook-grok.sh`). grok already loads the `cct` MCP server from `~/.claude.json` (Claude Code compatibility); the installer adds one to `~/.grok/config.toml` only if that entry is missing. The server detects grok from the nearest ancestor process and keys the peer to `GROK_SESSION_ID`, so `grok -r` returns to the same peer.
+
+- **Busy:** a non-blocking note on the next tool call, plus one Stop hold per turn, tell the agent to call `cct_check_messages`.
+- **Idle:** the agent starts one persistent `monitor` (the server's instructions say how); each new unread state wakes it. grok discards `UserPromptSubmit` output, so there is no prompt-time injection.
+- **Trust:** grok runs hooks only in trusted folders, including user-level ones. Use `/hooks-trust` or `--trust` once per folder. Without hooks, the monitor and explicit `cct_check_messages` still work.
 
 ## os automatic inbox delivery
 

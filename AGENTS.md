@@ -1,6 +1,6 @@
 # CCT (Claude Code Talk)
 
-Real-time inter-session communication for AI coding agents. Supports **Claude Code**, **OpenAI Codex CLI**, and **os**. Multiple sessions collaborate via named pools without experimental/gated features.
+Real-time inter-session communication for AI coding agents. Supports **Claude Code**, **OpenAI Codex CLI**, **grok-cli**, and **os**. Multiple sessions collaborate via named pools without experimental/gated features.
 
 ## How It Works
 
@@ -44,6 +44,8 @@ Machine 1                          Machine 2
 ```bash
 cct install          # Register MCP + hook (one-time setup)
 cct uninstall        # Remove MCP + hook
+cct install --grok   # Configure only grok-cli (hooks in ~/.grok/hooks/cct.json; honors GROK_HOME)
+cct uninstall --grok # Remove grok hooks, our MCP section, legacy plugin stub
 cct install --os     # Configure only os; adapter and matching host environment required
 cct uninstall --os   # Remove CCT os setup and restore original adapter entry
 cct status           # Broker health, peers, pools
@@ -160,7 +162,10 @@ cct/
   server.ts              MCP stdio server (17-tool legacy surface; 2-tool compact os surface; runtime detection, deferred ack, orphan prevention)
   cli.ts                 CLI (runtime-scoped installer for Claude, Codex, and os)
   os-extension.ts        Canonical os identity and automatic DM body delivery
-  grok-plugin.ts         grok-cli runtime plugin (experimental): identity, registration, lifecycle
+  hook-grok.sh           grok PreToolUse nudge + Stop gate (pure bash, fail-open)
+  monitor-grok.sh        grok idle-delivery monitor (one line per new unread state)
+  test-grok.ts           grok acceptance: detection, identity, hooks, monitor, installer (private broker)
+  test-fixtures/grok/    fake grok host process for test-grok.ts
   os-mcp-extension.ts    Release-owned outgoing wrapper delegating original adapter
   hook.sh                Claude Code PreToolUse hook (pure bash, <10ms, stale detection)
   hook-codex.sh          Codex PreToolUse hook (JSON stdin/stdout, <10ms, session_id lookup)
@@ -233,13 +238,14 @@ Delivery is runtime-specific; do not set up a cron for every CCT runtime:
 |---------|------------|---------------------|
 | **Claude Code** | PreToolUse hook blocks ordinary calls with unread messages. | Set up one CronCreate job at `*/1 * * * *` while in any pool; its prompt calls `cct_check_messages`. Cancel it via CronList + CronDelete after leaving the last pool. |
 | **Codex CLI** | PreToolUse hook blocks ordinary calls. | UserPromptSubmit hook delivers on the next prompt; no cron setup. |
+| **grok-cli** | PreToolUse hook adds a non-blocking note once per unread state; one Stop gate per turn. | Agent starts one persistent `monitor` (`monitor-grok.sh <peer_id>`); each new unread state wakes it. No cron. |
 | **os** | Actual DM bodies at safe boundaries; ordinary tools continue. | Eligible chat DMs start open TUI/RPC sessions with bodies; pool-only waits for ordinary work. No cron. |
 
-Claude Code join/create responses include the cron reminder; leave responses check remaining pools and prompt for cleanup when the last pool is left. Codex and os receive their corresponding hook/extension delivery instructions.
+Claude Code join/create responses include the cron reminder; leave responses check remaining pools and prompt for cleanup when the last pool is left. Codex, grok and os receive their corresponding hook/extension/monitor delivery instructions.
 
-**Idle delivery:** MCP alone does not schedule a model turn. Claude Code's CronCreate bottoms out at 60s; Codex waits for the next prompt. os's local extension observes the private body feed and invokes existing os custom-message/boundary APIs for eligible chat DMs. No PTY launcher or os-core patch is required. PTY wrapping for other runtimes remains a proposal, not implemented functionality.
+**Idle delivery:** MCP alone does not schedule a model turn. Claude Code's CronCreate bottoms out at 60s; Codex waits for the next prompt; grok uses a persistent monitor (grok discards `UserPromptSubmit` stdout). os's local extension observes the private body feed and invokes existing os custom-message/boundary APIs for eligible chat DMs. No PTY launcher or os-core patch is required. PTY wrapping for other runtimes remains a proposal, not implemented functionality.
 
-**Stable identity (all three runtimes):** The CCT peer ID/name is anchored to a stable session key so it survives MCP restarts, `/mcp` reconnects, and network transitions (e.g. a Wi-Fi change that lets the broker mark the peer dead). Claude uses `CLAUDE_CODE_SESSION_ID`; Codex uses `codex-root:<root session id>`, resolved from codex's rollout transcripts because **codex never exports its session id into MCP server env** (see below and ARCHITECTURE **D11c**). os uses `os:<session id>` from its extension-owned marker (D16). The broker de-dupes registrations on `(runtime, session_key)` and revives the same row (same id/secret/name) even if it was marked dead — **and restores the pool memberships that death dropped** (via `died_at`/`left_at` pairing), so the reclaimed peer isn't silently mute in its pools. `server.ts` recovers in place on a `peer not found` heartbeat instead of exiting, but only while the host process is alive (checked in `reregister`, so a genuine orphan is not resurrected). Peers with no session key fall back to legacy ephemeral (new id per registration). Limitations: a *dead* stdio MCP process still needs its runtime to reconnect; two live sessions sharing one `CLAUDE_CODE_SESSION_ID` collapse to one row. See ARCHITECTURE **D11b**.
+**Stable identity (all four runtimes):** The CCT peer ID/name is anchored to a stable session key so it survives MCP restarts, `/mcp` reconnects, and network transitions (e.g. a Wi-Fi change that lets the broker mark the peer dead). Claude uses `CLAUDE_CODE_SESSION_ID`; Codex uses `codex-root:<root session id>`, resolved from codex's rollout transcripts because **codex never exports its session id into MCP server env** (see below and ARCHITECTURE **D11c**). os uses `os:<session id>` from its extension-owned marker (D16); grok uses `grok:<GROK_SESSION_ID>` (see grok-cli Integration). The broker de-dupes registrations on `(runtime, session_key)` and revives the same row (same id/secret/name) even if it was marked dead — **and restores the pool memberships that death dropped** (via `died_at`/`left_at` pairing), so the reclaimed peer isn't silently mute in its pools. `server.ts` recovers in place on a `peer not found` heartbeat instead of exiting, but only while the host process is alive (checked in `reregister`, so a genuine orphan is not resurrected). Peers with no session key fall back to legacy ephemeral (new id per registration). Limitations: a *dead* stdio MCP process still needs its runtime to reconnect; two live sessions sharing one `CLAUDE_CODE_SESSION_ID` collapse to one row. See ARCHITECTURE **D11b**.
 
 ## Codex CLI Integration
 
@@ -263,6 +269,27 @@ CCT supports OpenAI Codex CLI as a first-class runtime. `cct install` auto-detec
 **Config location:** `~/.codex/config.toml` — `[mcp_servers.cct]` + `[[hooks.*]]` sections.
 
 **No cron in Codex:** Codex has no CronCreate equivalent. The server instructions are conditionalized — Codex agents are told messages arrive via hooks automatically.
+
+## grok-cli Integration
+
+CCT supports grok-cli (xAI "Grok Build", verified on 1.0.77) as a first-class runtime. `cct install --grok` (auto-selected when `grok` is on PATH or `~/.grok` exists) writes `~/.grok/hooks/cct.json`; honors `GROK_HOME`.
+
+**Runtime detection** (`detectRuntime()` in `server.ts`): valid `CCT_RUNTIME` > `CODEX_HOME` > `GROK_SESSION_ID` **and** the nearest ancestor process named `grok` > `AI_AGENT=os` > claude. The nearest-ancestor check matters: env vars leak into nested shells (a grok started from an os shell inherits `AI_AGENT=os`), the process tree does not.
+
+**MCP registration:** grok also loads `~/.claude.json` (Claude Code compat, on by default), so the existing `cct` entry is reused: the same server auto-detects grok. The installer adds `[mcp_servers.cct]` to `~/.grok/config.toml` (with `CCT_RUNTIME="grok"`) only when `~/.claude.json` has no `cct` entry.
+
+**Identity:** `session_key = grok:<GROK_SESSION_ID>`. grok exports `GROK_SESSION_ID` into MCP children and hook processes, so the peer survives MCP respawns, `grok -r`/`-c`, and `/mcps` reconnects (verified live: same peer id after resume). Fallback `grok-host:<pid>_<start>`. Names are `grok-XXXX`. Pidmap is **`grok_<pid>_<start>`**, deliberately not `<pid>_<start>`: grok also runs Claude's `hook.sh` from `~/.claude/settings.json`, which would match a plain pidmap and block `cct_check_messages` (deadlock). `hook.sh` additionally exits at once when `GROK_HOOK_EVENT` is set. `cct whoami` checks both pidmap names.
+
+**Delivery** (`hook-grok.sh`, `monitor-grok.sh`):
+
+| State | Mechanism |
+|-------|-----------|
+| Busy | `PreToolUse` hook returns a non-blocking `additionalContext` note once per unread state (marker `flags/<peer>.grok-nudged`). `Stop` hook holds the turn end once (`decision: block`, guarded by `stopHookActive`, only for `reason: end_turn`). No wasted tool call, no deadlock; hooks fail open. |
+| Idle | The agent starts **one persistent `monitor`** running `monitor-grok.sh <peer_id>`; every new unread state prints one line, which wakes the idle agent (verified live in the TUI). The server instructions and join/create replies tell the agent to do this. |
+
+`UserPromptSubmit` stdout is discarded by grok on allow, so there is no Codex-style prompt injection. Limits: hooks run only in **trusted folders** (`/hooks-trust` or `--trust`; user-level `~/.grok/hooks` are gated too); the agent must start the monitor (a model that skips it still gets busy delivery and any explicit check); the monitor exits after ~60s without a fresh flag (server gone); grok limits `Stop` to 8 continuations per turn; a monitor line is a notification, not a guarantee.
+
+Tests: `npm run test:grok` (private broker/`CCT_DIR`/`HOME`, fake host named `grok` in `test-fixtures/grok/host.mjs`, hook/monitor unit cases, installer in a temp `GROK_HOME`).
 
 ## os Integration
 
@@ -476,12 +503,12 @@ not peer registrants. Use `cct` action `status` for authoritative identity;
 
 ## Process Lifecycle (Orphan Prevention)
 
-MCP stdio servers are spawned per Claude Code/Codex/os session. When sessions end, the server must self-terminate. Codex and os registrations include both the MCP server PID and the host PID so an orphaned MCP server cannot stay visible after its host exits. Three layers ensure no orphaned processes accumulate:
+MCP stdio servers are spawned per Claude Code/Codex/grok/os session. When sessions end, the server must self-terminate. Codex and os registrations include both the MCP server PID and the host PID so an orphaned MCP server cannot stay visible after its host exits. Three layers ensure no orphaned processes accumulate:
 
 | Layer | Mechanism | Latency | Signal |
 |-------|-----------|---------|--------|
 | 1 | **stdin EOF/close** | Instant | Claude Code exits → pipe closes → `process.stdin.once('end'/'close')` |
-| 2 | **Host death monitor** | ≤30s | `kill(hostPid, 0)` + PID start-time validation every 30s (`claude` for Claude Code, `codex` for Codex CLI) |
+| 2 | **Host death monitor** | ≤30s | `kill(hostPid, 0)` + PID start-time validation every 30s (Claude Code / Codex CLI / grok host pid; compared by start time, not name) |
 | 3 | **Idle timeout** | Configurable | `CCT_IDLE_TIMEOUT_MS` env var, disabled by default (sessions can run for days) |
 
 All triggers route through `requestCleanup(reason)` — idempotent guard prevents double cleanup. A 5s force-exit deadline prevents hanging on broker I/O during cleanup. Cleanup unregisters from broker, clears pidmap/flag files, and exits.
@@ -496,7 +523,7 @@ All triggers route through `requestCleanup(reason)` — idempotent guard prevent
 6. **~/.cct/ directory must be 0700.** Permissions are checked and corrected on startup.
 7. **All multi-step mutations use transactions.** Pool create/join/invite, message send, peer death — all atomic.
 8. **read_at is the only message state.** NULL = unread. No delivered/ack states.
-9. **Flag file format is `total|entries|timestamp`** (`shared/unread-flag.ts`; a real pool named `DM` is `%44M`). Atomic writes via temp+rename. Hook ignores stale flags (>30s).
+9. **Flag file format is `total|entries|timestamp`** (`shared/unread-flag.ts`; a real pool named `DM` is `%44M`). Atomic writes via temp+rename. Hook ignores stale flags (>30s). Flag and pidmap files have **no trailing newline**: every bash reader must use `IFS= read -r V < file || [ -n "$V" ] || exit 0` (a bare `|| exit 0` exits before the check; that silently disabled Claude's `hook.sh` from 2026-07-03 until fixed). While a deferred ack is pending, the poller writes the broker count **minus the pending batch** (`pendingAckPools`), so only messages that arrived after the read raise the flag.
 10. **CLI never creates ephemeral peers.** Uses dedicated `-cli` broker endpoints.
 
 ## Runtime Directory
