@@ -10,6 +10,13 @@ case "$PEER_ID" in
 esac
 _CCT="${CCT_DIR:-$HOME/.cct}"
 FLAG="$_CCT/flags/${PEER_ID}.unread"
+# Heartbeat (epoch seconds, rewritten every poll): lets hook-grok.sh and statusline-grok.sh
+# tell a live monitor from a missing one. Removed on exit.
+ALIVE="$_CCT/flags/${PEER_ID}.grok-monitor"
+trap 'rm -f "$ALIVE"' EXIT
+trap 'exit 0' TERM INT HUP
+# A foreground sleep would delay the trap until it ends; wait is interrupted at once.
+nap() { sleep "$1" & wait $!; }
 
 # Sets COUNT and ENTRIES for a fresh, non-zero flag; COUNT=0 otherwise.
 read_flag() {
@@ -31,12 +38,13 @@ read_flag() {
 LAST=""
 MISSING=0
 while :; do
+  printf '%s' "$(date +%s)" > "$ALIVE" 2>/dev/null
   if read_flag; then
     MISSING=0
     if [ "$COUNT" -gt 0 ]; then
       STATE="${COUNT}|${ENTRIES}"
       if [ "$STATE" != "$LAST" ]; then
-        sleep 2 # coalesce a burst into one wake
+        nap 2 # coalesce a burst into one wake
         read_flag && [ "$COUNT" -gt 0 ] && {
           LAST="${COUNT}|${ENTRIES}"
           echo "CCT: ${COUNT} unread message(s) (${ENTRIES}). Call cct_check_messages now, read them, and reply if needed."
@@ -49,5 +57,5 @@ while :; do
     MISSING=$((MISSING + 1))
     [ "$MISSING" -ge 60 ] && exit 0
   fi
-  sleep 1
+  nap 1
 done

@@ -313,7 +313,8 @@ of complete OpenCode delivery, installer or feature support.
 `cct install --grok` writes `~/.grok/hooks/cct.json` (PreToolUse + Stop → `hook-grok.sh`). grok already loads the `cct` MCP server from `~/.claude.json` (Claude Code compatibility); the installer adds one to `~/.grok/config.toml` only if that entry is missing. The server detects grok from the nearest ancestor process and keys the peer to `GROK_SESSION_ID`, so `grok -r` returns to the same peer.
 
 - **Busy:** a non-blocking note on the next tool call, plus one Stop hold per turn, tell the agent to call `cct_check_messages`.
-- **Idle:** the agent starts one persistent `monitor` (the server's instructions say how); each new unread state wakes it. grok discards `UserPromptSubmit` output, so there is no prompt-time injection.
+- **Idle:** the agent starts one persistent `monitor` (the server's instructions say how); each new unread state wakes it. grok discards `UserPromptSubmit` output, so there is no prompt-time injection. The monitor ends with its grok process, so the first tool call of a session without one (for example after `grok -r`) carries a one-time reminder to start it.
+- **Visible:** a status row, `CCT grok-qupb · ✉ DM(1) · wake on`, shows unread messages and whether idle wake is armed. `cct install --grok` adds it to `~/.grok/config.toml` unless you already have a `[ui.status_line]`, which it never replaces.
 - **Trust:** grok runs hooks only in trusted folders, including user-level ones. Use `/hooks-trust` or `--trust` once per folder. Without hooks, the monitor and explicit `cct_check_messages` still work.
 
 ## os automatic inbox delivery

@@ -30,6 +30,7 @@
     "hook-codex.sh",
     "hook-grok.sh",
     "monitor-grok.sh",
+    "statusline-grok.sh",
     "prompt-codex.sh",
     "session-start-codex.sh",
     "shared/",

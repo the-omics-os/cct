@@ -255,7 +255,9 @@ function cleanStalePidmaps(): void {
         const content = readFileSync(join(PIDMAP_DIR, f), "utf-8");
         const peerId = content.split("|")[0];
         try { unlinkSync(join(PIDMAP_DIR, f)); } catch {}
-        if (peerId) try { unlinkSync(join(FLAGS_DIR, `${peerId}.unread`)); } catch {}
+        if (peerId) for (const ext of ["unread", "grok-nudged", "grok-monitor", "grok-monitor-asked"]) {
+          try { unlinkSync(join(FLAGS_DIR, `${peerId}.${ext}`)); } catch {}
+        }
       }
     }
   } catch {}
@@ -497,7 +499,10 @@ const codexMcpMarkerPath = detectedRuntime === "codex"
   : null;
 
 function writePidmap(): void {
-  writeFileSync(myPidmapPath, `${myId}|${myName}${detectedRuntime === "os" ? `|${osProducer}|${verifiedPidStart(process.pid) ?? ""}` : ""}`, { mode: 0o600 });
+  // os: producer + owner start. grok: session id, so the status-line script (which only
+  // receives grok's session_id) can find this peer.
+  const extra = detectedRuntime === "os" ? `|${osProducer}|${verifiedPidStart(process.pid) ?? ""}` : detectedRuntime === "grok" ? `|${grokSessionId ?? ""}` : "";
+  writeFileSync(myPidmapPath, `${myId}|${myName}${extra}`, { mode: 0o600 });
   if (codexMcpMarkerPath) {
     writeFileSync(codexMcpMarkerPath, `${myId}|${myName}`, { mode: 0o600 });
   }
@@ -540,6 +545,12 @@ function writeFlag(content: string): void {
 
 function deleteFlag(): void {
   try { unlinkSync(flagPath()); } catch {}
+  // grok's hook/monitor markers belong to this peer's flag; leave none behind on a clean exit.
+  if (detectedRuntime === "grok") {
+    for (const ext of ["grok-nudged", "grok-monitor", "grok-monitor-asked"]) {
+      try { unlinkSync(`${FLAGS_DIR}/${myId}.${ext}`); } catch {}
+    }
+  }
 }
 
 function osMetadataPath(peerId = myId): string {

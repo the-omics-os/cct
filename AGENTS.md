@@ -44,7 +44,7 @@ Machine 1                          Machine 2
 ```bash
 cct install          # Register MCP + hook (one-time setup)
 cct uninstall        # Remove MCP + hook
-cct install --grok   # Configure only grok-cli (hooks in ~/.grok/hooks/cct.json; honors GROK_HOME)
+cct install --grok   # Configure only grok-cli (hooks in ~/.grok/hooks/cct.json + status line; honors GROK_HOME)
 cct uninstall --grok # Remove grok hooks, our MCP section, legacy plugin stub
 cct install --os     # Configure only os; adapter and matching host environment required
 cct uninstall --os   # Remove CCT os setup and restore original adapter entry
@@ -163,7 +163,8 @@ cct/
   cli.ts                 CLI (runtime-scoped installer for Claude, Codex, and os)
   os-extension.ts        Canonical os identity and automatic DM body delivery
   hook-grok.sh           grok PreToolUse nudge + Stop gate (pure bash, fail-open)
-  monitor-grok.sh        grok idle-delivery monitor (one line per new unread state)
+  monitor-grok.sh        grok idle-delivery monitor (one line per new unread state; heartbeat)
+  statusline-grok.sh     grok status row: peer name, unread, wake on/off
   test-grok.ts           grok acceptance: detection, identity, hooks, monitor, installer (private broker)
   test-fixtures/grok/    fake grok host process for test-grok.ts
   os-mcp-extension.ts    Release-owned outgoing wrapper delegating original adapter
@@ -285,9 +286,10 @@ CCT supports grok-cli (xAI "Grok Build", verified on 1.0.77) as a first-class ru
 | State | Mechanism |
 |-------|-----------|
 | Busy | `PreToolUse` hook returns a non-blocking `additionalContext` note once per unread state (marker `flags/<peer>.grok-nudged`). `Stop` hook holds the turn end once (`decision: block`, guarded by `stopHookActive`, only for `reason: end_turn`). No wasted tool call, no deadlock; hooks fail open. |
-| Idle | The agent starts **one persistent `monitor`** running `monitor-grok.sh <peer_id>`; every new unread state prints one line, which wakes the idle agent (verified live in the TUI). The server instructions and join/create replies tell the agent to do this. |
+| Idle | The agent starts **one persistent `monitor`** running `monitor-grok.sh <peer_id>`; every new unread state prints one line, which wakes the idle agent (verified live in the TUI). The server instructions and join/create replies tell the agent to do this. The monitor dies with its grok process (`grok -r`/`/new` lose it), so it writes a heartbeat (`flags/<peer>.grok-monitor`, epoch seconds each poll, removed on exit) and the first `PreToolUse` of every grok process without a fresh heartbeat (>10s) carries a one-time reminder to start it (`flags/<peer>.grok-monitor-asked` holds the pidmap name of the process already asked). |
+| Visible | `statusline-grok.sh` is a `[ui.status_line]` command row (`refresh_interval = 2`, so it updates while idle): `CCT <name> · ✉ DM(1) @pool(2) · wake on|off`. grok pipes a JSON payload; its `session_id` is matched to the third field of the grok pidmap (`id\|name\|<session id>`). `wake` = monitor heartbeat fresh. The installer adds the section only when `config.toml` mentions no `status_line` at all (one row per user, and a duplicate key would break grok's config load); otherwise it prints how to call the script. `[ui]` loads only from `~/.grok/config.toml`, never from a project `.grok/config.toml` or the `GROK_CONFIG` overlay. |
 
-`UserPromptSubmit` stdout is discarded by grok on allow, so there is no Codex-style prompt injection. Limits: hooks run only in **trusted folders** (`/hooks-trust` or `--trust`; user-level `~/.grok/hooks` are gated too); the agent must start the monitor (a model that skips it still gets busy delivery and any explicit check); the monitor exits after ~60s without a fresh flag (server gone); grok limits `Stop` to 8 continuations per turn; a monitor line is a notification, not a guarantee.
+`UserPromptSubmit` stdout is discarded by grok on allow, so there is no Codex-style prompt injection. Limits: the status row can only be verified in a real `~/.grok/config.toml` (no isolated way: copying `auth.json` is unsafe); hooks run only in **trusted folders** (`/hooks-trust` or `--trust`; user-level `~/.grok/hooks` are gated too); the agent must start the monitor (a model that skips it still gets busy delivery and any explicit check); the monitor exits after ~60s without a fresh flag (server gone); grok limits `Stop` to 8 continuations per turn; a monitor line is a notification, not a guarantee.
 
 Tests: `npm run test:grok` (private broker/`CCT_DIR`/`HOME`, fake host named `grok` in `test-fixtures/grok/host.mjs`, hook/monitor unit cases, installer in a temp `GROK_HOME`).
 

@@ -28,6 +28,7 @@ const TSX_LOADER = path.join(REPO, "node_modules/tsx/dist/loader.mjs");
 const TSX_CLI = createRequire(import.meta.url).resolve("tsx/cli");
 const HOOK_GROK = path.join(REPO, "hook-grok.sh");
 const MONITOR = path.join(REPO, "monitor-grok.sh");
+const STATUSLINE = path.join(REPO, "statusline-grok.sh");
 const HOOK_CLAUDE = path.join(REPO, "hook.sh");
 
 let PASSED = 0;
@@ -165,7 +166,11 @@ async function main(): Promise<void> {
   const grokMap = pidmaps.find((f) => f.startsWith(`grok_${hostA.pid}_`));
   check("pidmap grok_<pid>_<start> written", !!grokMap, pidmaps.join(","));
   check("no plain <pid>_<start> pidmap (Claude hook.sh cannot match)", !pidmaps.some((f) => f.startsWith(`${hostA.pid}_`)));
-  check("pidmap content is id|name", grokMap ? readFileSync(path.join(CCT_DIR, "pidmaps", grokMap), "utf8") === `${rowA?.id}|${rowA?.name}` : false);
+  check("pidmap content is id|name|<grok session id>", grokMap ? readFileSync(path.join(CCT_DIR, "pidmaps", grokMap), "utf8") === `${rowA?.id}|${rowA?.name}|${SID_A}` : false);
+  const ansi = (t: string) => t.replace(/\x1b\[[0-9;]*m/g, "");
+  const slRun = (dir: string, payload: string) => spawnSync("bash", [STATUSLINE], { env: { PATH: process.env.PATH ?? "", CCT_DIR: dir }, input: payload, encoding: "utf8" }).stdout;
+  const slReal = ansi(slRun(CCT_DIR, JSON.stringify({ session_id: SID_A, cwd: "/x" })));
+  check("status line finds the real server's peer from grok's session_id", slReal.includes(rowA?.name) && slReal.includes("wake off"), slReal);
   check("unread flag exists", flagCount(rowA?.id) === 0);
   check("server instructions carry the grok delivery contract",
     startA.instructions.includes("MESSAGE DELIVERY (grok)") && startA.instructions.includes(`monitor-grok.sh" ${rowA?.id}`), startA.instructions.slice(0, 200));
@@ -228,10 +233,23 @@ async function main(): Promise<void> {
   const preInput = (toolName: string) => ({ hookEventName: "pre_tool_use", sessionId: SID_A, toolName, toolInput: {}, toolInputTruncated: false });
   const stopInput = (reason: string, active: boolean) => ({ hookEventName: "stop", sessionId: SID_A, reason, stopHookActive: active, lastAssistantMessage: "done" });
 
-  check("quiet before any message: pre_tool_use prints nothing", (await hookRun("pre_tool_use", preInput("run_terminal_command"))).stdout === "");
+  const reminder = await hookRun("pre_tool_use", preInput("run_terminal_command"));
+  let reminderJson: any = null;
+  try { reminderJson = JSON.parse(reminder.stdout); } catch {}
+  const reminderText: string = reminderJson?.hookSpecificOutput?.additionalContext ?? "";
+  check("no monitor running: first tool call gets a one-time reminder naming the script and the peer",
+    reminderText.includes("monitor-grok.sh") && reminderText.includes(peerId) && !reminderText.includes("unread"), reminder.stdout);
+  check("the reminder is not repeated for this grok process", (await hookRun("pre_tool_use", preInput("run_terminal_command"))).stdout === "");
+  const hbFile = path.join(CCT_DIR, "flags", `${peerId}.grok-monitor`);
+  writeFileSync(hbFile, String(Math.floor(Date.now() / 1000)));
+  const slLive = ansi(slRun(CCT_DIR, JSON.stringify({ session_id: SID_A })));
+  check("status line: fresh monitor heartbeat => wake on, no unread marker", slLive.includes("wake on") && !slLive.includes("✉"), slLive);
   const sent = await post("/message/send-cli", { to_peer_id: peerId, body: "hello grok" });
   check("DM accepted by broker", sent.ok === true, sent.error);
   await waitFor("unread flag becomes 1", () => flagCount(peerId) === 1, 8000);
+  const slUnread = ansi(slRun(CCT_DIR, JSON.stringify({ session_id: SID_A })));
+  check("status line shows the unread DM as soon as the flag is set", slUnread.includes("✉ DM(1)") && slUnread.includes("wake on"), slUnread);
+  writeFileSync(hbFile, String(Math.floor(Date.now() / 1000)));
   const nudge1 = await hookRun("pre_tool_use", preInput("run_terminal_command"));
   let nudge1Json: any = null;
   try { nudge1Json = JSON.parse(nudge1.stdout); } catch {}
@@ -255,6 +273,7 @@ async function main(): Promise<void> {
   check("a new message nudges again", /1 unread/.test((await hookRun("pre_tool_use", preInput("run_terminal_command"))).stdout));
   await hostD.close();
   await waitFor("peer unregistered", () => peerByKey(`grok:${SID_A}`)?.status !== "active", 6000);
+  check("monitor heartbeat and hook markers removed on a clean exit", !existsSync(hbFile) && !existsSync(path.join(CCT_DIR, "flags", `${peerId}.grok-monitor-asked`)) && !existsSync(path.join(CCT_DIR, "flags", `${peerId}.grok-nudged`)));
   check("unread flag and pidmap removed when the host exits",
     !existsSync(path.join(CCT_DIR, "flags", `${peerId}.unread`)) && !existsSync(path.join(CCT_DIR, "pidmaps", `grok_${hostD.pid}_x`)) &&
     !(await import("node:fs")).readdirSync(path.join(CCT_DIR, "pidmaps")).some((f) => f.startsWith(`grok_${hostD.pid}_`)));
@@ -302,6 +321,43 @@ async function main(): Promise<void> {
   const guarded = spawnSync("bash", [HOOK_CLAUDE], { env: { PATH: process.env.PATH ?? "", CCT_DIR: U2, GROK_HOOK_EVENT: "pre_tool_use" }, input: claudeIn, encoding: "utf8" }).stdout;
   check("hook.sh is inert under grok (GROK_HOOK_EVENT set)", guarded === "", guarded);
 
+  // reminder + status-line unit cases
+  const U4 = path.join(WORK, "unit4");
+  mkdirSync(path.join(U4, "pidmaps"), { recursive: true });
+  mkdirSync(path.join(U4, "flags"), { recursive: true });
+  writeFileSync(path.join(U4, "pidmaps", `grok_${process.pid}_x`), "peerR|name-r|SESS-R");
+  const hookR = () => hook(HOOK_GROK, { GROK_HOOK_EVENT: "pre_tool_use", CCT_DIR: U4 }, pre);
+  check("reminder fires on the first call", hookR().includes("monitor-grok.sh"));
+  check("reminder does not repeat", hookR() === "");
+  writeFileSync(path.join(U4, "pidmaps", `grok_${process.pid}_y`), "peerR|name-r|SESS-R");
+  (await import("node:fs")).rmSync(path.join(U4, "pidmaps", `grok_${process.pid}_x`));
+  check("a new grok process for the same peer (resume) is reminded again", hookR().includes("monitor-grok.sh"));
+  writeFileSync(path.join(U4, "flags", "peerR.grok-monitor"), String(Math.floor(Date.now() / 1000) - 30));
+  writeFileSync(path.join(U4, "pidmaps", `grok_${process.pid}_z`), "peerR|name-r|SESS-R");
+  (await import("node:fs")).rmSync(path.join(U4, "pidmaps", `grok_${process.pid}_y`));
+  check("a stale heartbeat counts as no monitor", hookR().includes("monitor-grok.sh"));
+  writeFileSync(path.join(U4, "flags", "peerR.grok-monitor"), String(Math.floor(Date.now() / 1000)));
+  writeFileSync(path.join(U4, "pidmaps", `grok_${process.pid}_w`), "peerR|name-r|SESS-R");
+  (await import("node:fs")).rmSync(path.join(U4, "pidmaps", `grok_${process.pid}_z`));
+  check("a live monitor suppresses the reminder", hookR() === "");
+  check("the reminder is only for pre_tool_use, not for stop", hook(HOOK_GROK, { GROK_HOOK_EVENT: "stop", CCT_DIR: U4 }, JSON.stringify({ reason: "end_turn", stopHookActive: false })) === "");
+
+  const nowS = Math.floor(Date.now() / 1000);
+  writeFileSync(path.join(U4, "pidmaps", "grok_4242_q"), "peerS|grok-test|SESS-S");
+  writeFileSync(path.join(U4, "flags", "peerS.unread"), `3|DM:1,feature:2|${Date.now()}`);
+  writeFileSync(path.join(U4, "flags", "peerS.grok-monitor"), String(nowS));
+  const sl1 = ansi(slRun(U4, JSON.stringify({ session_id: "SESS-S", cwd: "/x" })));
+  check("status line: name, unread tokens per source, wake on", sl1.trim() === "CCT grok-test · ✉ DM(1) @feature(2) · wake on", JSON.stringify(sl1));
+  check("status line: pretty-printed payload works", ansi(slRun(U4, '{\n  "session_id": "SESS-S",\n  "cwd": "/x"\n}')).includes("grok-test"));
+  writeFileSync(path.join(U4, "flags", "peerS.grok-monitor"), String(nowS - 60));
+  check("status line: stale heartbeat => wake off", ansi(slRun(U4, JSON.stringify({ session_id: "SESS-S" }))).includes("wake off"));
+  writeFileSync(path.join(U4, "flags", "peerS.unread"), `3|DM:3|${Date.now() - 60000}`);
+  check("status line: stale unread flag shows no ✉", !ansi(slRun(U4, JSON.stringify({ session_id: "SESS-S" }))).includes("✉"));
+  writeFileSync(path.join(U4, "flags", "peerS.unread"), `0||${Date.now()}`);
+  check("status line: nothing unread shows no ✉", !ansi(slRun(U4, JSON.stringify({ session_id: "SESS-S" }))).includes("✉"));
+  check("status line: unknown session prints nothing", slRun(U4, JSON.stringify({ session_id: "SESS-NOPE" })) === "");
+  check("status line: garbage / hostile session id prints nothing", slRun(U4, "garbage") === "" && slRun(U4, '{"session_id":"../../x"}') === "");
+
   // ---- 6. monitor ----
   console.log("\n=== 6. monitor-grok.sh ===");
   const U3 = path.join(WORK, "monitor");
@@ -327,7 +383,12 @@ async function main(): Promise<void> {
   await sleep(1500);
   flagM(`1|DM:1|${Date.now()}`);
   await waitFor("a new unread after a read prints again", () => lines.length === 3, 8000);
+  const monHb = path.join(U3, "flags", "peerM.grok-monitor");
+  const hbAge = Math.floor(Date.now() / 1000) - parseInt(readFileSync(monHb, "utf8"), 10);
+  check("monitor keeps a fresh heartbeat while running", hbAge >= 0 && hbAge <= 3, `age=${hbAge}s`);
   mon.kill("SIGTERM");
+  await sleep(800);
+  check("monitor removes its heartbeat when it exits", !existsSync(monHb));
 
   // ---- 7. installer (temp HOME + GROK_HOME; --grok only) ----
   console.log("\n=== 7. installer ===");
@@ -345,11 +406,14 @@ async function main(): Promise<void> {
   const hooksJson = JSON.parse(readFileSync(hooksFile, "utf8"));
   const cmds = [hooksJson.hooks?.PreToolUse?.[0]?.hooks?.[0], hooksJson.hooks?.Stop?.[0]?.hooks?.[0]];
   check("PreToolUse and Stop run hook-grok.sh with a short timeout", cmds.every((c) => c?.type === "command" && c.command.includes("hook-grok.sh") && c.timeout === 3), JSON.stringify(cmds));
-  check("existing ~/.claude.json cct entry => no duplicate MCP entry in config.toml", !existsSync(tomlFile));
+  const tomlA = readFileSync(tomlFile, "utf8");
+  check("existing ~/.claude.json cct entry => no MCP entry in config.toml", !tomlA.includes("[mcp_servers.cct]"));
+  check("status line section added for CCT", tomlA.includes("[ui.status_line]") && tomlA.includes('type = "command"') && tomlA.includes("statusline-grok.sh") && tomlA.includes("refresh_interval = 2"), tomlA);
   const before = readFileSync(hooksFile, "utf8");
   cli("install");
-  check("install is idempotent", readFileSync(hooksFile, "utf8") === before);
+  check("install is idempotent", readFileSync(hooksFile, "utf8") === before && (readFileSync(tomlFile, "utf8").match(/\[ui\.status_line\]/g) ?? []).length === 1);
   cli("uninstall");
+  check("uninstall removes the CCT status line section", !readFileSync(tomlFile, "utf8").includes("status_line"));
   check("uninstall removes the hooks file", !existsSync(hooksFile));
   check("uninstall leaves ~/.claude.json alone", JSON.parse(readFileSync(path.join(H, ".claude.json"), "utf8")).mcpServers.cct.args[1] === "/x/server.ts");
 
@@ -364,6 +428,13 @@ async function main(): Promise<void> {
   cli("uninstall");
   toml = readFileSync(tomlFile, "utf8");
   check("uninstall removes only our MCP section", !toml.includes("[mcp_servers.cct]") && toml.includes("[ui]") && toml.includes("[mcp_servers.playwright]"), toml);
+  check("a stray [ui] key and the other MCP server survive both cycles", toml.includes("yolo = false") && toml.includes('command = "npx"'), toml);
+
+  writeFileSync(tomlFile, '[ui.status_line]\ntype = "command"\ncommand = "~/my-own-row.sh"\n');
+  const i3 = cli("install");
+  check("an existing status line is never replaced or duplicated", (readFileSync(tomlFile, "utf8").match(/status_line/g) ?? []).length === 1 && readFileSync(tomlFile, "utf8").includes("my-own-row.sh") && i3.stdout.includes("Left the existing status line"), i3.stdout);
+  cli("uninstall");
+  check("uninstall keeps a status line that is not ours", readFileSync(tomlFile, "utf8").includes("my-own-row.sh"));
 
   mkdirSync(path.dirname(hooksFile), { recursive: true });
   writeFileSync(hooksFile, "{}");

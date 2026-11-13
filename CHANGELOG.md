@@ -21,10 +21,19 @@
   - Idle delivery: the agent starts one persistent `monitor` running
     `monitor-grok.sh`; each new unread state wakes it. Grok discards
     `UserPromptSubmit` stdout, so there is no prompt injection.
+  - Visible signal: `statusline-grok.sh`, a `[ui.status_line]` command row refreshed
+    every 2s: `CCT <name> · ✉ DM(1) @pool(2) · wake on|off`. Installed only when
+    `config.toml` has no `status_line`; an existing one is never replaced. The grok
+    pidmap gained a third field (the session id) so the row can find its peer.
+  - Idle wake survives `grok -r` and `/new`: the monitor writes a heartbeat, and the
+    first tool call of a grok process without a live monitor gets a one-time reminder
+    to start one (verified: an agent given a prompt that never mentioned CCT started it).
   - Limits: hooks need folder trust (`/hooks-trust` or `--trust`), including
     user-level hooks; the agent must start the monitor.
-  - Acceptance: `npm run test:grok` (private broker, temp `HOME`/`GROK_HOME`). Also
-    verified by hand against grok 1.0.77 (idle wake, busy nudge, resume identity).
+  - Acceptance: `npm run test:grok` (87 checks; private broker, temp `HOME`/`GROK_HOME`). Also
+    verified by hand against grok 1.0.77 (idle wake, busy nudge, resume identity,
+    monitor reminder). The status row itself is only unit-tested against grok's
+    documented payload: `[ui]` loads solely from `~/.grok/config.toml`.
 
 ### Fixed
 
