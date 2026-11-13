@@ -29,7 +29,9 @@
     first tool call of a grok process without a live monitor gets a one-time reminder
     to start one (verified: an agent given a prompt that never mentioned CCT started it).
   - Limits: hooks need folder trust (`/hooks-trust` or `--trust`), including
-    user-level hooks; the agent must start the monitor.
+    user-level hooks; the agent must start the monitor. Headless `grok -p` runs: the
+    reminder makes the agent start the monitor, and a running monitor keeps `grok -p`
+    from exiting (seen live, not yet fixed).
   - Acceptance: `npm run test:grok` (87 checks; private broker, temp `HOME`/`GROK_HOME`). Also
     verified by hand against grok 1.0.77 (idle wake, busy nudge, resume identity,
     monitor reminder). The status row itself is only unit-tested against grok's
