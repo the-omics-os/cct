@@ -197,6 +197,9 @@ try { db.exec("ALTER TABLE peers ADD COLUMN host_pid_start TEXT"); } catch {}
 // memberships that were dropped BY that death (not ones the peer explicitly
 // left earlier) when a session-keyed peer re-registers and reclaims its row.
 try { db.exec("ALTER TABLE peers ADD COLUMN died_at TEXT"); } catch {}
+// bounced_at: the sender was told this recipient is offline. Death never sets
+// read_at, so a session-keyed revive still receives the message.
+try { db.exec("ALTER TABLE message_recipients ADD COLUMN bounced_at TEXT"); } catch {}
 
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_peers_session_key ON peers(runtime, session_key)
@@ -1959,16 +1962,18 @@ function handleListServices(): BrokerResponse {
 // --- Undelivered message bounce-back ---
 
 function bounceUndeliveredMessages(): void {
-  // Find unread messages sent to dead/stale peers older than 30s.
-  // Notify the sender once, then mark as read (so we don't re-bounce).
+  // Find unread messages sent to dead/stale peers older than 30s and notify the
+  // sender once (bounced_at). Never set read_at: the recipient keeps them, and a
+  // session-keyed revive delivers them through the normal unread poll.
   const undelivered = db.prepare(
     `SELECT mr.message_id, mr.peer_id as recipient_id, m.from_id, m.pool_id, m.body, m.created_at,
-            pr.name as recipient_name, po.name as pool_name
+            pr.name as recipient_name, pr.session_key as recipient_session_key, po.name as pool_name
      FROM message_recipients mr
      JOIN messages m ON mr.message_id = m.id
      JOIN peers pr ON mr.peer_id = pr.id
      LEFT JOIN pools po ON m.pool_id = po.id
      WHERE mr.read_at IS NULL
+       AND mr.bounced_at IS NULL
        AND pr.status = 'dead'
        AND m.from_id != 'system'
        AND m.from_id != 'cli'
@@ -1983,6 +1988,7 @@ function bounceUndeliveredMessages(): void {
     body: string;
     created_at: string;
     recipient_name: string;
+    recipient_session_key: string | null;
     pool_name: string | null;
   }[];
 
@@ -1997,35 +2003,33 @@ function bounceUndeliveredMessages(): void {
   }
 
   const ts = now();
+  const markBounced = db.prepare("UPDATE message_recipients SET bounced_at = ? WHERE message_id = ? AND peer_id = ?");
   for (const [senderId, msgs] of bySender) {
+    for (const msg of msgs) markBounced.run(ts, msg.message_id, msg.recipient_id);
+
     // Check sender is still active (don't bounce to dead peers)
     const sender = db.prepare("SELECT status FROM peers WHERE id = ?").get(senderId) as { status: string } | null;
-    if (!sender || sender.status !== "active") {
-      // Just mark as read to clean up
-      for (const msg of msgs) {
-        db.prepare("UPDATE message_recipients SET read_at = ? WHERE message_id = ? AND peer_id = ?")
-          .run(ts, msg.message_id, msg.recipient_id);
-      }
-      continue;
-    }
+    if (!sender || sender.status !== "active") continue;
 
     // Build bounce notification grouped by recipient
-    const byRecipient = new Map<string, { name: string; pool_name: string | null; count: number }>();
+    const byRecipient = new Map<string, { name: string; pool_name: string | null; resumable: boolean; count: number }>();
     for (const msg of msgs) {
       const key = msg.recipient_id;
       const existing = byRecipient.get(key);
       if (existing) {
         existing.count++;
       } else {
-        byRecipient.set(key, { name: msg.recipient_name, pool_name: msg.pool_name, count: 1 });
+        byRecipient.set(key, { name: msg.recipient_name, pool_name: msg.pool_name, resumable: !!msg.recipient_session_key, count: 1 });
       }
     }
 
+    // Only a session-keyed peer can reclaim its row (registerPeerTx); a peer
+    // without a key re-registers under a new id and never sees these messages.
     const details = Array.from(byRecipient.values())
-      .map((r) => `${r.name} (${r.count} msg${r.count > 1 ? "s" : ""}${r.pool_name ? ` in ${r.pool_name}` : ""})`)
+      .map((r) => `${r.name} (${r.count} msg${r.count > 1 ? "s" : ""}${r.pool_name ? ` in ${r.pool_name}` : ""}; ${r.resumable ? "queued, delivered if it reconnects" : "cannot reconnect, will not be delivered"})`)
       .join(", ");
 
-    const bounceBody = `⚠️ UNDELIVERED: ${msgs.length} message(s) could not be delivered — recipient(s) disconnected: ${details}. These peers are offline and will NOT respond. Do not wait for replies from them.`;
+    const bounceBody = `⚠️ RECIPIENT OFFLINE: ${msgs.length} message(s) not delivered yet — recipient(s) disconnected: ${details}. No reply will come while they are offline.`;
 
     // Send as DM to the sender
     const seq = getNextSeq(null);
@@ -2034,12 +2038,6 @@ function bounceUndeliveredMessages(): void {
     ).run(bounceBody, seq, ts);
     const bounceMsgId = Number(result.lastInsertRowid);
     db.prepare("INSERT INTO message_recipients (message_id, peer_id) VALUES (?, ?)").run(bounceMsgId, senderId);
-
-    // Mark original messages as read to prevent re-bouncing
-    for (const msg of msgs) {
-      db.prepare("UPDATE message_recipients SET read_at = ? WHERE message_id = ? AND peer_id = ?")
-        .run(ts, msg.message_id, msg.recipient_id);
-    }
   }
 }
 

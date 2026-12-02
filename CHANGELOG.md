@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.7
+
+### Fixed
+
+- A peer's death no longer consumes its unread messages. The stale sweep used
+  to set `read_at` on every unread message to a dead peer when it bounced the
+  sender, so a reboot (all peers dead, then revived by session key) lost them.
+  The sweep now records `message_recipients.bounced_at` (new column, added on
+  broker start) and leaves `read_at` NULL; the revived peer receives the
+  messages through its normal unread poll. The sender notice is now
+  `RECIPIENT OFFLINE` and says per recipient whether the messages are queued
+  (session-keyed peer) or cannot be delivered (no session key). Broker-only
+  change. Test: `npm run test:dead-peer`.
+
 ## 0.2.6
 
 Documentation and layout only. Runtime files (`broker.ts`, `server.ts`,

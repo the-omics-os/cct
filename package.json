@@ -1,6 +1,6 @@
 {
   "name": "@omicsos/cct",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Cross-Context Talk — real-time inter-session communication for coding agents",
   "author": "Kevin Yar <kevin.yar@omics-os.com>",
   "license": "MIT",
@@ -57,6 +57,7 @@
     "test": "./test/test-integration.sh",
     "test:codex-session": "tsx test/test-codex-session.ts",
     "test:presence": "tsx test/test-presence-notices.ts",
+    "test:dead-peer": "tsx test/test-dead-peer-retention.ts",
     "test:codex-identity": "./test/test-codex-identity-e2e.sh",
     "test:codex-concurrent": "./test/test-codex-concurrent-mcp-e2e.sh",
     "test:os-identity": "./test/test-os-identity-e2e.sh",
