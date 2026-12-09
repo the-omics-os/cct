@@ -1,6 +1,6 @@
 {
   "name": "@omicsos/cct",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Cross-Context Talk — real-time inter-session communication for coding agents",
   "author": "Kevin Yar <kevin.yar@omics-os.com>",
   "license": "MIT",

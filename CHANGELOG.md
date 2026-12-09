@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.8
 
 ### Fixed
 
@@ -18,6 +18,22 @@
   Nothing now bounds a reply loop between two automatically woken agents; set
   `CCT_OS_AUTO_WAKE=0` on a host where that is not acceptable. Extension-only
   change. Test: `tsx test/test-os-inbox-pump.ts`.
+
+### Known issue
+
+- `cct install --os` from a new release prefix refuses while an older
+  release's wrapper is installed ("Saved CCT adapter state has no matching
+  wrapper/original entry"). Upgrade with `cct uninstall --os` from the old
+  release, then `cct install --os` from the new one. Running os sessions keep
+  the old extension until `/reload` or restart.
+
+Token-cost gate: delivery still only appends. The envelope text is unchanged
+from 0.2.7, `safe boundaries preserve all existing entries` (pump test) checks
+that a boundary never edits earlier entries, and the regression test checks
+that no budget entries are written. Real release-candidate session
+(claude-bridge/claude-opus-5-5): 22 automatic wakes plus one mid-run DM, 25
+requests, `os cache-audit`: no cache misses; all 23 DMs acknowledged.
+Integration suite: 148 passed, 0 failed.
 
 ## 0.2.7
 
