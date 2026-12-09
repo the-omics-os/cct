@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- os: a DM no longer waits in the inbox until someone types into the session.
+  The automatic-delivery budget counted every automatic wake since the last
+  human input and, after 20, held each DM for up to ten minutes. Worker
+  sessions in a swarm rarely get human input, so they stayed throttled for
+  days. The budget is removed: a DM is delivered as soon as the agent rests
+  (tool boundary, final settle boundary, or within 1s when idle). The five per
+  minute cap, the three-failure circuit and the `cct-inbox-budget-v1` session
+  entries are gone; old entries are ignored. A batch is offered once per run,
+  and a batch without a completed response is retried after settle with
+  backoff (2s, doubling, capped at 60s). Esc still pauses delivery until human
+  input or `/cct-wake resume`; the pause is no longer kept across a reload.
+  Nothing now bounds a reply loop between two automatically woken agents; set
+  `CCT_OS_AUTO_WAKE=0` on a host where that is not acceptable. Extension-only
+  change. Test: `tsx test/test-os-inbox-pump.ts`.
+
 ## 0.2.7
 
 ### Fixed

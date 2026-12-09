@@ -31,7 +31,6 @@ type Dm = { message_id: number; body: string; from_id: string; from_name: string
 type Feed = { version: 1; peerId: string; sessionId: string; producer: string; timestamp: number;
   localBroker: boolean; messages: Dm[]; remainingDm: number; poolCount: number; blocked?: string };
 const CONSUMED = "cct-inbox-consumed-v1";
-const BUDGET = "cct-inbox-budget-v1";
 const token = (x: unknown): x is string => typeof x === "string" && /^[\w-]{1,127}$/.test(x);
 const id = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) > 0;
 const count = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
@@ -44,13 +43,15 @@ export default function inboxExtension(pi: Api): void {
   const marker = join(pidmaps, `os_session_${process.pid}`);
   let session = "", epoch = 0, timer: ReturnType<typeof setInterval> | undefined;
   let running = false, humanRun = false, preflight = false, replacing = false, waitingUI = false;
-  let paused = false, budgetBroken = false, receiptProblem = false;
+  let paused = false, receiptProblem = false;
   // `reason` is the full diagnostic for /cct-wake. `footerState` is the short
   // exceptional label shown in the single `cct` footer; usual states leave it empty.
   let reason = "waiting for registration", footerState = "", lastFooter = "";
   // Last peer identity resolved in this session. Used only while file B is unusable.
   let knownPeer: Extract<FooterIdentity, { kind: "peer" }> | undefined;
-  let times: number[] = [], streak = 0, nextAttempt = 0, failures = 0;
+  // Failure backoff only: a delivery that did not reach a completed response.
+  // There is no rate or wake budget; a DM is delivered as soon as the agent rests.
+  let nextAttempt = 0, failures = 0;
   let dispatched = false, dispatchAt = 0;
   let contextBatch: { peerId: string; ids: number[] } | undefined;
   const consumed = new Map<string, Set<number>>();
@@ -139,10 +140,6 @@ export default function inboxExtension(pi: Api): void {
       status(ctx, "direct inbox unavailable/stale; manual check available (server upgrade may be required)", "inbox stale");
     }
   }
-  function persistBudget(): boolean {
-    try { pi.appendEntry(BUDGET, { sessionId: session, times, streak, nextAttempt, failures, paused }); return true; }
-    catch { budgetBroken = true; return false; }
-  }
   function receipt(f: Feed, ctx: Context): void {
     // Rebuild from the CURRENT offered snapshot, not an ever-growing receipt.
     // The server validates against the current producer's offered-ID allowlist.
@@ -161,22 +158,15 @@ export default function inboxExtension(pi: Api): void {
     finally { try { unlinkSync(tmp); } catch {} }
   }
   function pending(f: Feed): Dm[] { return f.messages.filter(m => !consumed.get(f.peerId)?.has(m.message_id)); }
+  // Not yet offered in this run: each DM is drafted at most once per run, so an
+  // unconfirmed batch is retried after settle, never re-appended at every boundary.
+  function fresh(f: Feed): Dm[] { return pending(f).filter(m => !attempted.has(`${f.peerId}:${m.message_id}`)); }
+  // Operator switches only; no rate limits.
   function automaticAllowed(f: Feed, ctx: Context): boolean {
     if (paused) { status(ctx, "paused after cancellation; inbox retained (/cct-wake resume or human input)", "paused"); return false; }
     if (process.env.CCT_OS_AUTO_WAKE === "0") { status(ctx, "automatic delivery disabled; inbox retained", "auto-wake off"); return false; }
     if (!f.localBroker && process.env.CCT_OS_AUTO_WAKE_REMOTE !== "1") { status(ctx, "remote broker; automatic delivery disabled", "remote: auto-wake off"); return false; }
-    if (budgetBroken) { status(ctx, "budget persistence unavailable; manual/human delivery only", "budget error"); return false; }
-    if (failures >= 3) { status(ctx, "three delivery failures; inbox retained (/cct-wake resume or human input to retry)", "3 failures"); return false; }
-    const now = Date.now(); times = times.filter(t => t > now - 60_000);
-    const due = Math.max(nextAttempt, times.length >= 5 ? times[0] + 60_000 : 0);
-    if (now < due) { status(ctx, `inbox pending; retry at ${new Date(due).toISOString()}`, "throttled"); return false; }
     return true;
-  }
-  function spend(): boolean {
-    times.push(Date.now()); streak++;
-    // A cooldown, never a watermark that permanently disqualifies an old DM.
-    if (streak >= 20) nextAttempt = Date.now() + Math.min(600_000, 60_000 * 2 ** Math.min(4, Math.floor((streak - 20) / 5)));
-    return persistBudget();
   }
   function draft(f: Feed, messages: Dm[]): any {
     const nonce = randomUUID();
@@ -194,7 +184,6 @@ export default function inboxExtension(pi: Api): void {
   function failure(ctx: Context): void {
     failures++;
     nextAttempt = Math.max(nextAttempt, Date.now() + Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)));
-    persistBudget();
     status(ctx, `delivery failed; inbox retained, retry at ${new Date(nextAttempt).toISOString()}`, "delivery failed");
   }
   function observe(ctx: Context): void {
@@ -216,7 +205,10 @@ export default function inboxExtension(pi: Api): void {
       if (Date.now() - dispatchAt < 2_000) return;
       dispatched = false; failure(ctx); return;
     }
-    if (!automaticAllowed(f, ctx) || !spend()) return;
+    if (!automaticAllowed(f, ctx)) return;
+    if (Date.now() < nextAttempt) {
+      status(ctx, `delivery failed; inbox retained, retry at ${new Date(nextAttempt).toISOString()}`, "delivery failed"); return;
+    }
     const message = draft(f, messages);
     dispatched = true; dispatchAt = Date.now();
     status(ctx, `${messages.length} DM(s) scheduled`);
@@ -226,17 +218,17 @@ export default function inboxExtension(pi: Api): void {
   function boundary(event: any, ctx: Context): any {
     if (!enabled(ctx)) return;
     if (event.outcome === "aborted") {
-      paused = true; contextBatch = undefined; persistBudget(); status(ctx, "paused after cancellation; inbox retained", "paused"); return;
+      paused = true; contextBatch = undefined; status(ctx, "paused after cancellation; inbox retained", "paused"); return;
     }
     if (event.outcome === "error") { contextBatch = undefined; return; }
     const f = feed(ctx); if (!f) return;
     receipt(f, ctx);
     if (replacing || waitingUI) return;
-    const messages = pending(f);
+    const messages = fresh(f);
     if (!messages.length) return;
-    // Extending a completed human task is autonomous too. Only delivery at an
-    // already-continuing human tool boundary is free of the wake budget.
-    if ((!humanRun || event.type === "agent_before_settle") && (!automaticAllowed(f, ctx) || !spend())) return;
+    // Extending a completed human task is autonomous too, so the operator switches
+    // apply; an already-continuing human tool boundary always receives the body.
+    if ((!humanRun || event.type === "agent_before_settle") && !automaticAllowed(f, ctx)) return;
     // The turn_end path only adds during natural tool continuation. Otherwise
     // agent_before_settle owns the final continuation, avoiding double offers.
     status(ctx, `${messages.length} DM(s) appended at safe boundary`);
@@ -244,20 +236,20 @@ export default function inboxExtension(pi: Api): void {
   }
   function reset(): void {
     epoch++; if (timer) clearInterval(timer); timer = undefined;
-    session = ""; running = humanRun = preflight = replacing = waitingUI = paused = budgetBroken = receiptProblem = dispatched = false;
-    times = []; streak = failures = nextAttempt = dispatchAt = 0; footerState = lastFooter = ""; knownPeer = undefined;
+    session = ""; running = humanRun = preflight = replacing = waitingUI = paused = receiptProblem = dispatched = false;
+    failures = nextAttempt = dispatchAt = 0; footerState = lastFooter = ""; knownPeer = undefined;
     contextBatch = undefined; consumed.clear(); envelopes.clear(); attempted.clear(); poolEpisode = "";
   }
   pi.registerCommand("cct-wake", {
-    description: "Inspect or resume CCT body delivery (does not override opt-out or rolling budget)",
+    description: "Inspect or resume CCT body delivery (does not override opt-out)",
     handler(args, ctx) {
       if (!enabled(ctx)) return;
       if (args.trim() === "resume") {
         if (running || !ctx.isIdle() || waitingUI) { ctx.ui.notify("CCT: cannot resume an active run/UI wait", "warning"); return; }
-        paused = preflight = replacing = false; failures = 0; nextAttempt = 0; persistBudget();
+        paused = preflight = replacing = false; failures = 0; nextAttempt = 0;
         status(ctx, "resumed; pending inbox considered on next tick");
       }
-      ctx.ui.notify(`CCT direct inbox: ${reason}; ${times.length}/5 automatic starts/continuations in rolling minute`, "info");
+      ctx.ui.notify(`CCT direct inbox: ${reason}`, "info");
     },
   });
   pi.on("session_start", (_event, ctx) => {
@@ -267,13 +259,6 @@ export default function inboxExtension(pi: Api): void {
           Array.isArray(e.data.ids) && e.data.ids.every(id)) {
         const ids = consumed.get(e.data.peerId) ?? new Set<number>();
         e.data.ids.forEach((n: number) => ids.add(n)); consumed.set(e.data.peerId, ids);
-      }
-      if (e.type === "custom" && e.customType === BUDGET && e.data?.sessionId === session) {
-        const b = e.data;
-        if (!Array.isArray(b.times) || b.times.length > 100 || !b.times.every(count) || !count(b.streak) ||
-            !count(b.nextAttempt) || !count(b.failures) || typeof b.paused !== "boolean") { budgetBroken = true; continue; }
-        times = b.times.filter((t: number) => t <= Date.now() && Date.now() - t < 60_000);
-        streak = b.streak; failures = b.failures; nextAttempt = b.nextAttempt; paused = b.paused;
       }
     }
     try {
@@ -290,7 +275,7 @@ export default function inboxExtension(pi: Api): void {
   });
   pi.on("input", (event, ctx) => {
     if (!enabled(ctx) || event.source !== "interactive" && event.source !== "rpc") return;
-    paused = false; failures = streak = 0; nextAttempt = 0; persistBudget();
+    paused = false; failures = 0; nextAttempt = 0;
     if (running) humanRun = true; else if (!replacing) preflight = true;
   });
   pi.on("before_agent_start", (event, ctx) => {
@@ -350,7 +335,7 @@ export default function inboxExtension(pi: Api): void {
       // If the process dies here, broker redelivery is permitted.
       try { pi.appendEntry(CONSUMED, { sessionId: session, peerId: batch.peerId, ids: batch.ids }); }
       catch { status(ctx, "delivery checkpoint failed; recovery may replay messages", "checkpoint failed"); }
-      failures = 0;
+      failures = 0; nextAttempt = 0;
       const f = feed(ctx); if (f) receipt(f, ctx);
     }
     if (event.outcome === "aborted") return boundary(event, ctx);

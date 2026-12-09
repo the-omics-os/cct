@@ -165,9 +165,9 @@ def run(case):
             wait(a, "first real checker", lambda: checker(a, "PINGPONG:0"))
             wait(b, "second real checker from model-generated peer reply", lambda: checker(b, "PINGPONG:1"), seconds=20)
             # Observe genuine CCT tool send and reciprocal check, not a CLI
-            # series mislabeled ping-pong. Rate limits should bound it.
-            # Replies continue during this observation interval; they are NOT
-            # unsolicited runs. Assert only bounded counts and no mid-run steer.
+            # series mislabeled ping-pong. Since 0.2.8 no wake budget bounds it
+            # (host CCT_OS_AUTO_WAKE=0 is the control). Assert the reply loop
+            # really runs and never steers a busy notice inside a run.
             until = time.monotonic() + 16
             while time.monotonic() < until:
                 a.require("pingpong hosts alive", a.host.poll() is None and b.host.poll() is None)
@@ -175,61 +175,30 @@ def run(case):
             sends = a.kind("pong_send") + b.kind("pong_send")
             a.require("model CCT peer-send tool actually executed", bool(sends) and
                       any(e.get("toolName") == "cct" for e in a.kind("tool_result")))
-            a.require("two host automatic start bound", len(a.kind("agent_start")) <= 5 and len(b.kind("agent_start")) <= 5)
+            a.require("both hosts woke automatically", a.kind("agent_start") and b.kind("agent_start"))
             a.require("no busy notice steered inside autonomous runs",
                       len([e for e in a.kind("message_end") if e.get("customType") == "cct-inbox-notice"]) <= len(a.kind("agent_start")) and
                       len([e for e in b.kind("message_end") if e.get("customType") == "cct-inbox-notice"]) <= len(b.kind("agent_start")))
         elif case == "consecutive":
-            for i in range(5): send_and_check(b, a, f"consecutive-first-{i}")
-            quiet(a, 62, "rolling cap expires without blocked message")
-            for i in range(5): send_and_check(b, a, f"consecutive-second-{i}")
-            count = len(a.kind("agent_start"))
-            a.require("ten genuine automatic starts without human input", count == 10)
-            a.dm("consecutive-blocked")
-            quiet(a, 4, "consecutive ceiling")
-            a.require("tenth start ceiling enforced", len(a.kind("agent_start")) == count)
-            # A trusted RPC prompt starts a genuine human run; /cct-wake status
-            # is an extension command and must NOT count as a human reset.
-            ident = a.rpc_send({"type": "prompt", "message": "HUMAN_CONSECUTIVE_RESET"})
-            a.require("trusted human prompt accepted", a.response(ident).get("success"))
-            wait(a, "trusted human model run", lambda: any(e.get("lastText") == "HUMAN_CONSECUTIVE_RESET" for e in a.kind("provider_request")))
-            a.await_(lambda: len(a.kind("agent_settled")) >= count + 1)
-            a.dm("after-human-reset")
-            quiet(a, 62, "rolling budget still refuses fresh DM after human reset")
-            a.require("fresh DM remains rate-refused even after its window elapses",
-                      len(a.kind("agent_start")) == count + 1)
-            a.dm("after-human-reset-newer")
-            wait(a, "strictly newer DM wakes after genuine human reset and elapsed rate window",
-                 lambda: checker(a, "after-human-reset-newer"), seconds=18)
+            # Regression (0.2.8): with no human input, wake 21 and later used to
+            # wait up to ten minutes. Every DM must wake the session at once.
+            for i in range(25): send_and_check(b, a, f"consecutive-{i}")
+            a.require("25 automatic starts without human input", len(a.kind("agent_start")) >= 25)
         elif case == "budgets":
-            # Drive real peer-to-peer messages without RPC prompts; automatic
-            # starts alone must not reset the consecutive counter.
-            for i in range(5): send_and_check(b, a, f"budget-first-{i}")
-            before = len(a.kind("provider_request"))
-            b.dm("separate-peer-is-alive")
-            wait(b, "peer B independent checker", lambda: checker(b, "separate-peer-is-alive"))
-            a.dm("budget-rate-limited")
-            quiet(a, 3, "rolling five-in-sixty cap")
-            a.require("rate cap suppressed next start", len(a.kind("provider_request")) == before)
-            # Must wait a full rolling minute, then use fresh unread episodes.
-            quiet(a, 62, "rolling window elapsed")
-            for i in range(5): send_and_check(b, a, f"budget-second-{i}")
-            before = len(a.kind("provider_request"))
-            a.dm("budget-consecutive-limited")
-            quiet(a, 3, "consecutive ten-start cap")
-            a.require("consecutive cap did not wake", len(a.kind("provider_request")) == before)
+            # No rolling cap: ten DMs inside one minute each wake the session.
+            started = time.monotonic()
+            for i in range(10): send_and_check(b, a, f"budget-{i}")
+            a.require("ten starts within one minute", time.monotonic() - started < 60)
         elif case == "reload":
-            for i in range(5): send_and_check(b, a, f"reload-budget-{i}")
+            for i in range(5): send_and_check(b, a, f"reload-{i}")
             count = len(a.kind("provider_request"))
             a.command("/hardening-reload")
             wait(a, "real reload command completed", lambda: a.kind("reload_done"))
             wait(a, "same session peer re-registered after reload", lambda: a.peer() and
                  a.peer()[3] == "os:" + json.loads(a.marker.read_text())["sessionId"], seconds=18)
             a.peer_id = a.peer()[0]
-            count = len(a.kind("provider_request"))
-            a.dm("reload-budget-limited")
-            quiet(a, 4, "reload retained rate budget")
-            a.require("reload did not bypass rolling cap", len(a.kind("provider_request")) == count)
+            a.dm("after-reload")
+            wait(a, "DM after reload wakes the same session", lambda: checker(a, "after-reload"), seconds=18)
         elif case == "install":
             # Separate scratch installer operation uses exactly the fixture's
             # private OS/PI agent dir and private HOME, never operator settings.

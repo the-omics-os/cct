@@ -115,20 +115,20 @@ notices, oversized bodies and recovery retain `cct_check_messages`.
   override restrictions. Delivery does not cancel/complete the authorized task
   or tell the model to stop. Continue authorized work and reply when useful;
   do not poll solely to wait for replies.
-- **Budgets:** five automatic starts/continuations per rolling minute, persisted
-  before dispatch; human final-settle continuation also spends budget, ordinary
-  continuing human tool-boundary delivery does not. After 20 consecutive starts,
-  cooldown increases up to ten minutes. Deferred DMs remain eligible later.
-  Three failed attempts pause retries until human input or `/cct-wake resume`.
-  Rolling history survives reset/reload; limits bound starts, not total spending.
+- **No wake budget:** a DM is delivered as soon as the agent rests (tool
+  boundary, final settle boundary, or within 1s when idle). There is no rate or
+  streak limit and no human reset is needed. A batch is offered once per run; a
+  batch without a completed response is retried after settle with backoff (2s,
+  doubling, capped at 60s). Nothing bounds a reply loop between two automatically
+  woken agents; use `CCT_OS_AUTO_WAKE=0` where that is not acceptable.
 - **Cancellation and lifecycle:** Esc/abort retains unread work, pauses automatic
-  delivery and never immediately restarts on settle. Same-session reload/graceful
-  restart restores cancellation and budgets. Human preflight, UI waits and
+  delivery and never immediately restarts on settle. The pause is held in memory;
+  a reload or restart clears it. Human preflight, UI waits and
   pending replacement prevent competing idle starts. Failed/handled preflight
   or cancelled replacement may require `/cct-wake resume` **only after the
   operation actually finished**; there is no guessed timeout. Resume refuses
   running/non-idle/UI-wait states, cannot verify hidden async completion, and
-  clears pauses/failure backoff, not rolling budget or master opt-out.
+  clears pauses/failure backoff, not master opt-out.
 - **Host controls:** `CCT_OS_AUTO_WAKE=0` disables automatic starts/continuations
   and overrides `CCT_OS_AUTO_WAKE_REMOTE=1`. Remote/unknown locality requires
   that remote opt-in; manual/human-driven access remains available. Locality is
@@ -152,7 +152,7 @@ direct unread as `DM(n)`, then one `|` segment for each unread pool. A quiet ses
 shows identity alone. Counts come only from an unread flag that is no older than 30
 seconds and only for non-zero entries. A real pool named `DM` renders as `@DM(n)`, and
 a `|` inside a pool name renders as `¦`. Usual states (scheduled, appended, pending)
-are omitted. Short exceptional states such as `auto-wake off`, `3 failures` or
+are omitted. Short exceptional states such as `auto-wake off`, `delivery failed` or
 `flags stale` appear as an extra segment. Full diagnostics stay in `/cct-wake`.
 A display name longer than 40 characters is replaced by the peer ID, never truncated.
 Footer reads are size-bounded. An oversized or malformed peer file keeps the identity

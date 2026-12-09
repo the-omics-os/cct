@@ -98,7 +98,7 @@ import type { PollMessage } from "../shared/types.ts";
     "CCT: os-demo | @q r(1) | @(unnamed pool)(2)", "controls are stripped; an empty name is labelled");
   assert.equal(renderFooter(peer, { kind: "stale" }), "CCT: os-demo | flags stale");
   assert.equal(renderFooter(peer, { kind: "unavailable" }, "inbox stale"), "CCT: os-demo | flags unavailable | inbox stale");
-  assert.equal(renderFooter(peer, fresh(0, []), "3 failures"), "CCT: os-demo | 3 failures");
+  assert.equal(renderFooter(peer, fresh(0, []), "delivery failed"), "CCT: os-demo | delivery failed");
   assert.equal(renderFooter({ kind: "pending" }, { kind: "absent" }), "CCT: pending");
   assert.equal(renderFooter({ kind: "none" }, { kind: "absent" }), "CCT: —");
   assert.equal(renderFooter({ kind: "unavailable" }, { kind: "absent" }), "CCT: identity unavailable");
@@ -107,7 +107,6 @@ import type { PollMessage } from "../shared/types.ts";
 
 // ---- Real os-extension surface (mock host API) ------------------------------
 type Entry = { type: string; customType?: string; data?: any };
-const BUDGET = "cct-inbox-budget-v1";
 const T0 = 1_800_000_000_000;
 let now = T0;
 const originalNow = Date.now, originalSetInterval = global.setInterval, originalClearInterval = global.clearInterval;
@@ -283,18 +282,21 @@ run("auto-wake disabled is a short footer state; the verbose reason stays in the
   assert.equal(h.sends, 0);
 }, { env: { CCT_OS_AUTO_WAKE: "0" } });
 
-run("three failures, paused and remote are visible as short states", (h) => {
+run("failed delivery is a short state", (h) => {
   h.identity(`${h.peer}|os-demo|${h.producer}|start`); h.flag(`1|DM:1|${now}`); h.inbox([dm(1)]);
-  h.start(); h.tick();
-  assert.equal(h.footer(), "CCT: os-demo | DM(1) | 3 failures");
-  assert.match(h.diagnostic(), /three delivery failures/);
-}, { entries: [{ type: "custom", customType: BUDGET, data: { sessionId: "session-footer", times: [], streak: 0, nextAttempt: 0, failures: 3, paused: false } }] });
+  h.start(); h.tick(); assert.equal(h.sends, 1);
+  // The dispatched run never started: a failed delivery, retried after backoff.
+  now += 2_000; h.flag(`1|DM:1|${now}`); h.inbox([dm(1)]); h.tick();
+  assert.equal(h.footer(), "CCT: os-demo | DM(1) | delivery failed");
+  assert.match(h.diagnostic(), /delivery failed; inbox retained, retry at/);
+});
 
 run("paused after cancellation is a short state", (h) => {
   h.identity(`${h.peer}|os-demo|${h.producer}|start`); h.flag(`1|DM:1|${now}`); h.inbox([dm(1)]);
-  h.start(); h.tick();
+  h.start(); h.event("turn_end", { outcome: "aborted", message: { role: "assistant", stopReason: "aborted" } }); h.tick();
   assert.equal(h.footer(), "CCT: os-demo | DM(1) | paused");
-}, { entries: [{ type: "custom", customType: BUDGET, data: { sessionId: "session-footer", times: [], streak: 0, nextAttempt: 0, failures: 0, paused: true } }] });
+  assert.equal(h.sends, 0);
+});
 
 run("remote broker without opt-in is a short footer state", (h) => {
   h.identity(`${h.peer}|os-demo|${h.producer}|start`); h.flag(`1|DM:1|${now}`); h.inbox([dm(1)], false);

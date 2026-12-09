@@ -124,22 +124,22 @@ resolved endpoint of `localhost`, IPv4 `127/8` or IPv6 `::1`, **not** authentica
 through loopback and SSH tunnels look local. Changes to the MCP child environment do not configure the host
 observer.
 
-Five automatic starts or continuations per rolling minute are checkpointed before dispatch. A human final-settle
-continuation also spends budget; an already-continuing human tool-boundary delivery does not. After 20 consecutive
-automatic starts the cooldown grows to at most ten minutes. Deferred DMs stay eligible later; a watermark never
-refuses them permanently. Three failed attempts open a visible circuit; human input or `/cct-wake resume` permits a
-retry without clearing rolling history. Invalid or unwritable budget persistence fails closed for automatic work.
-These limits bound starts, not total inference or spending.
+There is no wake budget (since 0.2.8). A DM is delivered as soon as the agent rests: at a tool boundary, at the final
+settle boundary, or within one second when the session is idle. No rate or streak limit applies and no human reset is
+needed. Each batch is offered once per run; a batch without a completed response is retried after settle with backoff
+(2s, doubling, capped at 60s), and failures never stop retries. Old `cct-inbox-budget-v1` session entries are ignored.
+Nothing bounds a reply loop between two automatically woken agents; set `CCT_OS_AUTO_WAKE=0` where that is not
+acceptable.
 
-Esc or abort pauses automatic delivery with unread messages kept, and does not restart immediately on settle. A
-same-session reload or graceful restart restores cancellation and budgets. Trusted human input or an explicit resume
-recovers pending work. Known `agent_start` to `agent_settled` state is separate from `ctx.isIdle()`;
+Esc or abort pauses automatic delivery with unread messages kept, and does not restart immediately on settle. The
+pause is held in memory, so a reload or restart clears it. Trusted human input or an explicit resume recovers
+pending work. Known `agent_start` to `agent_settled` state is separate from `ctx.isIdle()`;
 non-idle summary, tree, compaction and preflight cannot license a competing idle start. Human input reserves
 preflight before later async handlers; UI waits and pending replacement pause scheduling. Failed or handled
 preflight and a cancelled replacement have no definitive completion event, so **never guess a timeout**. Use
 `/cct-wake status` and `/cct-wake resume` only after the operation actually finished. Resume refuses
 running, non-idle and UI-wait states but cannot verify hidden async completion; it clears pauses and failure
-backoff, not rolling budget or opt-out. Explicit checks stay available. There is no closed-process wake and no
+backoff, not opt-out. Explicit checks stay available. There is no closed-process wake and no
 permission bypass.
 
 Delivery contract and current limits (context order, older hosts, provider retry): `docs/DM_BODY_PROTOTYPE.md` and

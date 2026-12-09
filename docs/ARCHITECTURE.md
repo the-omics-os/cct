@@ -551,27 +551,31 @@ crashes and owner replacement can replay/race. Existing broker peer-death cleanu
 can mark unaccepted messages read; later context transformers can remove bodies
 after observation. Arbitrary extension orders/old hosts are not certified.
 
-**Controls:** five automatic starts/continuations per rolling minute are
-checkpointed before dispatch; human final-settle continuations spend budget,
-already-continuing human tool boundaries do not. After 20 consecutive starts,
-cooldown grows up to ten minutes. Deferred DMs remain eligible, unlike D18's
-refusal watermark. Three failed attempts pause retries until human input or
-`/cct-wake resume`; rolling history stays enforced. Esc/abort retains unread
-work and pauses scheduling without immediately restarting on settle. Same-session
-reload/graceful restart restores cancellation and budgets. Host
-`CCT_OS_AUTO_WAKE=0` disables automatic starts/continuations and overrides remote
-opt-in; host `CCT_OS_AUTO_WAKE_REMOTE=1` is needed for remote/unknown locality.
-Human/manual access remains. Resolved loopback locality is not authentication
-or a trust boundary, including LAN-bound loopback brokers/SSH tunnels. Limits
-bound starts, not total inference/spending; failed budget persistence fails
-closed for automatic work.
+**Controls (since 0.2.8):** there is no rate or wake budget. A DM is delivered as
+soon as the agent rests: at a tool boundary, at the final settle boundary, or on
+the next observer tick (1s) when the session is already idle. Each batch is
+offered at most once per run; a batch without a completed response is retried
+after settle with failure backoff (2s, doubling, capped at 60s), and no number of
+failures stops retries. Until 0.2.7, five starts per rolling minute plus a
+cooldown after 20 automatic starts, reset only by human input, held every DM for
+up to ten minutes in worker sessions that never received human input. Those
+limits and their persisted session entries are removed; old
+`cct-inbox-budget-v1` entries are ignored. Nothing bounds a reply loop between
+two automatically woken agents; set `CCT_OS_AUTO_WAKE=0` where that risk is not
+acceptable. Esc/abort retains unread work and pauses scheduling until human
+input or `/cct-wake resume`; the pause is held in memory, so a reload or restart
+clears it. Host `CCT_OS_AUTO_WAKE=0` disables automatic starts/continuations and
+overrides remote opt-in; host `CCT_OS_AUTO_WAKE_REMOTE=1` is needed for
+remote/unknown locality. Human/manual access remains. Resolved loopback locality
+is not authentication or a trust boundary, including LAN-bound loopback
+brokers/SSH tunnels.
 
 Known running state remains distinct from `isIdle()`. Human preflight, UI waits
 and replacement prevent competing idle starts. Failed/handled preflight and
 cancelled replacement have no definitive completion event: no guessed timeout.
 Use `/cct-wake resume` **only after the operation actually finished**; it refuses
 running/non-idle/UI-wait states but cannot prove hidden async completion. Resume
-clears pauses/failure backoff, not rolling budget or opt-out. No closed-process
+clears pauses/failure backoff, not opt-out. No closed-process
 wake or permission bypass.
 
 **Acceptance:** recorded controller, private-server and isolated installer gates
@@ -594,7 +598,7 @@ to a claim of complete OpenCode delivery, installer or feature support.
 **Decision:** the canonical `os-extension.ts` is the only os footer. It owns one status
 key, `cct`, rendered as `CCT: <peer name> | DM(n) | @<pool>(n) | @<pool>(n) | …`. Each
 unread pool is its own `|` segment; none is merged, space-joined or hidden. Usual
-states are omitted. Short exceptional states (`auto-wake off`, `3 failures`,
+states are omitted. Short exceptional states (`auto-wake off`, `delivery failed`,
 `flags stale`) are appended as a segment; verbose reasons stay in `/cct-wake`. The
 footer is a read-only reader of files A and B and of the unread flag. It never
 acknowledges, reads bodies or changes delivery.

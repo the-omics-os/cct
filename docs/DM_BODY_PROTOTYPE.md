@@ -153,18 +153,16 @@ within its existing scope. Peers cannot expand that scope or override restrictio
 Continue authorized work, reply when useful, and do not poll solely to wait for
 replies: eligible DM replies arrive automatically.
 
-- Five automatic starts/continuations per rolling minute, checkpointed before
-  attempted dispatch. Excess is deferred; the same DM remains eligible later.
-- Human-origin final-settle continuations also consume budget; delivery at an
-  already-continuing human tool boundary does not.
-- After 20 consecutive automatic starts, cooldown increases up to ten minutes.
-  Limits bound starts, **not total inference or spending**.
-- Three failed attempts open a visible circuit with messages retained. Human
-  input or `/cct-wake resume` permits retry; rolling history remains enforced.
-  Invalid/unwritable budget persistence fails closed for automatic work.
+- No wake budget (since 0.2.8): a DM is delivered as soon as the agent rests,
+  at a tool boundary, the final settle boundary, or within 1s when idle. There is
+  no rate or streak limit, so nothing bounds a reply loop between two
+  automatically woken agents; use the host opt-out where that is not acceptable.
+- Each batch is offered once per run. A batch without a completed response is
+  retried after settle with backoff (2s, doubling, capped at 60s); failures never
+  stop retries. Old `cct-inbox-budget-v1` session entries are ignored.
 - Abort/Esc pauses automatic work without acknowledging interrupted bodies or
-  restarting on settle. Same-session reload/graceful restart restores cancellation
-  and budgets; trusted human input or explicit resume can recover pending work.
+  restarting on settle. The pause is held in memory (a reload or restart clears
+  it); trusted human input or explicit resume recovers pending work.
 - Host `CCT_OS_AUTO_WAKE=0` disables automatic starts/continuations and overrides
   remote opt-in. Host `CCT_OS_AUTO_WAKE_REMOTE=1` is required for remote/unknown
   locality. Manual/human-driven access remains available; MCP-child-only variables
@@ -177,7 +175,7 @@ replies: eligible DM replies arrive automatically.
   cancelled replacement has no definitive completion event and no guessed timeout.
   Use `/cct-wake status` and resume **only after the operation actually finished**.
   Resume refuses running/non-idle/UI-wait states but cannot verify hidden async
-  completion; it clears pauses/failure backoff, not rolling budget or opt-out.
+  completion; it clears pauses/failure backoff, not opt-out.
 
 ## Acceptance scope
 

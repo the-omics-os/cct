@@ -10,6 +10,7 @@ import type { PollMessage } from "../shared/types.ts";
 
 type Entry = { type: string; customType?: string; data?: any; [key: string]: any };
 type Envelope = { content: string; customType: string; details: { sessionId: string; peerId: string; nonce: string; ids: number[] }; [key: string]: any };
+// BUDGET entries are written only by CCT <= 0.2.7; current code must ignore them.
 const CONSUMED = "cct-inbox-consumed-v1", BUDGET = "cct-inbox-budget-v1";
 const initialNow = 1_800_000_000_000;
 const originalNow = Date.now, originalInterval = global.setInterval, originalClear = global.clearInterval;
@@ -85,7 +86,6 @@ class Fixture {
     return this.event("turn_end", { outcome, message: { role, stopReason }, entries });
   }
   settle() { this.idle = true; this.event("agent_settled"); }
-  get lastBudget() { return this.entries.filter(e => e.customType === BUDGET).at(-1)!.data; }
   get receiptPath() { return join(this.flags, `${this.peer}.os-receipt`); }
   noReceipt() {
     assert.equal(existsSync(this.receiptPath), false, "unproven delivery must not write a receipt");
@@ -181,49 +181,45 @@ try {
     f.tick(1); assert.equal(f.sends.length, 2); assert.deepEqual(f.sends[1].message.details.ids, [1]);
     f.begin(); f.context(f.sends[1].message); f.end(); f.receipt([1]);
   });
-  test("throwing dispatch retries same DM with persisted attempt accounting", f => {
+  test("throwing dispatch retries same DM after backoff", f => {
     f.failDispatch = true; f.offer(); f.tick(); f.noReceipt();
-    assert.equal(f.entries.at(-1)!.data.streak, 1);
     f.failDispatch = false; f.tick(1_999); assert.equal(f.sends.length, 0);
-    f.tick(1); assert.equal(f.sends.length, 1); assert.equal(f.entries.at(-1)!.data.streak, 2);
+    f.tick(1); assert.equal(f.sends.length, 1); assert.deepEqual(f.sends[0].message.details.ids, [1]);
   });
-  test("three failed responses visibly block costly retry loops until explicit recovery", f => {
-    for (let i = 0; i < 3; i++) {
-      f.offer(); f.tick(); assert.equal(f.sends.length, i + 1);
+  test("repeated failed responses keep retrying with capped backoff, no human needed", f => {
+    for (let i = 0; i < 8; i++) {
+      now += 60_000; f.offer(); f.tick(); assert.equal(f.sends.length, i + 1, `retry ${i + 1} dispatched`);
       f.begin(); f.context(f.sends.at(-1)!.message); f.end("error", "error"); f.settle();
-      now += 65_000;
     }
-    f.offer(); f.tick(); assert.equal(f.sends.length, 3); f.noReceipt();
-    assert.equal(f.statuses.at(-1), "CCT: fixture | 3 failures", "footer keeps identity and a short exceptional state");
-    f.command("status", f.ctx);
-    assert.match(f.notifications.at(-1)!, /three delivery failures/, "/cct-wake keeps the full diagnostic");
-    f.resume(); f.tick(); assert.equal(f.sends.length, 4);
+    assert.equal(f.statuses.at(-1), "CCT: fixture | delivery failed", "footer keeps identity and a short exceptional state");
+    now += 59_999; f.offer(); f.tick(); assert.equal(f.sends.length, 8, "backoff is capped at 60s");
+    f.tick(1); assert.equal(f.sends.length, 9);
+    f.begin(); f.context(f.sends.at(-1)!.message); f.end(); f.receipt([1]);
+    f.offer([]); f.settle(); f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 10, "success clears the backoff");
   });
-  test("human-origin final continuations cannot evade the automatic budget", f => {
-    f.offer([]); f.begin(true); f.offer();
-    const before = f.entries.length;
+  // Regression: a worker that never receives human input used to accumulate a
+  // lifetime wake streak (20+) and then wait up to ten minutes for every DM.
+  test("every DM is delivered as soon as the agent rests: no rate, streak or human reset", f => {
+    // 200 automatic wakes 15s apart (under the old 5/min cap), then 50 back to back.
+    for (let i = 1; i <= 200; i++) { now += 15_000; f.deliver([dm(i)]); }
+    for (let i = 1001; i <= 1050; i++) f.deliver([dm(i)]);
+    // A DM that arrives during an automatic run is appended when that run comes to rest.
+    f.offer([dm(2001)]); f.tick(); f.begin(); f.offer([dm(2001), dm(2002)]);
+    f.context(f.sends.at(-1)!.message); assert.equal(f.end(), undefined); f.receipt([2001]);
     const result = f.event("agent_before_settle", { outcome: "completed", entries: [] });
-    assert.equal(result.continue, true);
-    assert.ok(f.entries.length > before);
-    assert.equal(f.lastBudget.times.length, 1);
+    assert.equal(result?.continue, true, "rest boundary continues with the new DM");
+    assert.deepEqual(result.entries.at(-1).details.ids, [2002]);
+    assert.equal(f.entries.filter(e => e.customType === BUDGET).length, 0, "no budget state is written");
   });
-  test("late unread DM at settle is not misclassified as a failed delivery", f => {
-    f.offer([]); f.begin(true); f.offer(); f.settle();
-    assert.equal(f.lastBudget.failures, 0);
+  test("human-origin final continuation delivers at rest", f => {
+    f.offer([]); f.begin(true); f.offer();
+    const result = f.event("agent_before_settle", { outcome: "completed", entries: [] });
+    assert.equal(result.continue, true); assert.deepEqual(result.entries.at(-1).details.ids, [1]);
   });
-  test("rolling capacity defers same DM instead of permanently disqualifying it", f => {
-    for (let i = 1; i <= 5; i++) f.deliver([dm(i)]);
-    f.offer([dm(6)]); f.tick(); assert.equal(f.sends.length, 5);
-    now += 59_999; f.offer([dm(6)]); f.tick(); assert.equal(f.sends.length, 5);
-    f.tick(1); assert.equal(f.sends.length, 6); assert.deepEqual(f.sends[5].message.details.ids, [6]);
+  test("DM arriving after the final boundary starts a run on the next tick", f => {
+    f.offer([]); f.begin(true); f.event("agent_before_settle", { outcome: "completed", entries: [] });
+    f.offer(); f.settle(); f.tick(); assert.equal(f.sends.length, 1, "not misclassified as a failed delivery");
   });
-  test("consecutive cooldown eventually permits same DM without human reset", f => {
-    f.deliver([dm(1)]); assert.equal(f.lastBudget.streak, 20);
-    f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 1);
-    now += 59_999; f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 1);
-    f.tick(1); assert.equal(f.sends.length, 2);
-    assert.equal(f.lastBudget.streak, 21);
-  }, [budget("session-1", { streak: 19 })]);
   for (const recovery of ["human", "resume"]) test(`Esc pauses same DM until ${recovery}`, f => {
     f.mode = "tui"; f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message); f.end("aborted"); f.settle();
     now += 600_000; f.offer(); f.tick(); f.noReceipt(); assert.equal(f.sends.length, 1);
@@ -255,7 +251,7 @@ try {
     assert.equal(f.event("before_agent_start").message.customType, "cct-inbox-notice");
   });
   test("safe boundaries preserve all existing entries and require context for receipt", f => {
-    f.offer(); f.begin(true);
+    f.offer([]); f.begin(true); f.offer();
     const entries: Entry[] = [{ type: "message", content: "assistant tool call" }, { type: "custom", customType: "other-extension", data: { keep: true } }];
     const saved = structuredClone(entries);
     const result = f.end("completed", "toolUse", "assistant", entries);
@@ -265,18 +261,22 @@ try {
     f.event("turn_start"); f.context(result.entries[2]); f.end(); f.receipt([1]);
   });
   test("final continuation belongs to before-settle, not turn_end stop", f => {
-    f.offer(); f.begin(true);
+    f.offer([]); f.begin(true); f.offer();
     assert.equal(f.end(), undefined);
     const entries = [{ type: "message", content: "final assistant" }];
     const result = f.event("agent_before_settle", { outcome: "completed", entries });
     assert.deepEqual(result.entries.slice(0, 1), entries); assert.equal(result.entries.length, 2); assert.equal(result.continue, true);
   });
-  test("autonomous safe-boundary continuations consume rolling capacity", f => {
+  test("an unconfirmed batch is offered once per run, newer DMs still join at boundaries", f => {
     f.offer(); f.tick(); f.begin();
-    for (let i = 0; i < 4; i++) assert.equal(f.end("completed", "toolUse")?.continue, true);
-    assert.equal(f.end("completed", "toolUse"), undefined);
-    assert.equal(f.lastBudget.times.length, 5);
+    for (let i = 0; i < 5; i++) assert.equal(f.end("completed", "toolUse"), undefined, "no re-append of the same batch");
+    assert.equal(f.event("agent_before_settle", { outcome: "completed", entries: [] }), undefined);
+    f.offer([dm(1), dm(2)]);
+    const result = f.end("completed", "toolUse");
+    assert.equal(result?.continue, true); assert.deepEqual(result.entries.at(-1).details.ids, [2]);
     f.noReceipt();
+    f.settle(); f.tick(1_999); assert.equal(f.sends.length, 1, "unconfirmed batch waits for failure backoff");
+    f.tick(1); assert.equal(f.sends.length, 2); assert.deepEqual(f.sends[1].message.details.ids, [1, 2]);
   });
   for (const pause of ["preflight", "UI", "replacement", "fork", "non-idle"]) test(`${pause} prevents unsafe timer startup`, f => {
     f.offer();
@@ -286,7 +286,6 @@ try {
     if (pause === "fork") f.event("session_before_fork");
     if (pause === "non-idle") f.idle = false;
     now += 120_000; f.offer(); f.tick(); assert.equal(f.sends.length, 0);
-    assert.equal(f.entries.filter(e => e.customType === BUDGET && e.data.streak > 0).length, 0);
     if (pause === "UI" || pause === "non-idle") {
       f.resume(); f.tick(); assert.equal(f.sends.length, 0, "resume cannot override UI/non-idle");
       f.event("ui_prompt_end"); f.idle = true;
@@ -322,16 +321,17 @@ try {
     f.offer([dm(1), dm(2)]); f.tick(); f.receipt([1]);
     assert.deepEqual(f.sends[0].message.details.ids, [2]);
   }, [{ type: "custom", customType: CONSUMED, data: { sessionId: "session-1", peerId: "peer-1", ids: [1, 99] } }]);
-  test("same-session reload restores rolling budget", f => {
-    f.offer(); f.tick(); assert.equal(f.sends.length, 0);
-    now += 60_000; f.offer(); f.tick(); assert.equal(f.sends.length, 1);
-  }, [budget("session-1", { times: Array(5).fill(initialNow), streak: 5 })]);
-  test("malformed own budget fails closed but human body delivery remains available", f => {
-    f.offer(); f.tick(); assert.equal(f.sends.length, 0);
-    const message = f.begin(true)!; f.context(message); f.end(); f.receipt([1]);
-  }, [budget("session-1", { times: "invalid" })]);
-  test("failed budget persistence cannot start autonomous work", f => {
-    f.failCheckpoint = true; f.offer(); f.tick(); f.tick(); assert.equal(f.sends.length, 0); f.noReceipt();
+  for (const [name, legacy] of [
+    ["throttled", { times: Array(5).fill(initialNow), streak: 99, nextAttempt: initialNow + 600_000 }],
+    ["three-failure", { failures: 3, nextAttempt: initialNow + 60_000 }],
+    ["paused", { paused: true }], ["malformed", { times: "invalid" }],
+  ] as [string, Record<string, unknown>][]) test(`${name} budget entry from CCT <= 0.2.7 is ignored on reload`, f => {
+    f.offer(); f.tick(); assert.equal(f.sends.length, 1);
+  }, [budget("session-1", legacy)]);
+  test("failed consumption checkpoint never blocks delivery or receipt", f => {
+    f.failCheckpoint = true; f.offer(); f.tick(); assert.equal(f.sends.length, 1);
+    f.begin(); f.context(f.sends[0].message); f.end(); f.receipt([1]);
+    assert.equal(f.statuses.at(-1), "CCT: fixture | checkpoint failed");
   });
   for (const mode of ["print", "json"]) test(`${mode} has no observer or receipts`, f => {
     f.event("session_shutdown"); f.mode = mode; f.start(); f.offer(); f.tick();
