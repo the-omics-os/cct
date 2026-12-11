@@ -1,8 +1,8 @@
 # Canonical os automatic DM body delivery
 
 This is the current D19 delivery contract, superseding D18 notices. The filename
-preserves its design history. **0.2.5 is the latest published release; user UI
-approval covers the 0.2.1 cards.** Body delivery is unchanged since 0.2.4, which stops a duplicate body on idle starts (os 1.3+ hosts).
+preserves its design history. User UI approval covers the 0.2.1 cards.
+The 0.2.4 release fixed double delivery during idle starts on os 1.3+.
 Local installation uses the published wrapper.
 Relative to 0.2.1, 0.2.3 changes only the footer and the
 unread-flag presentation (ARCHITECTURE D20); body delivery and acknowledgment
@@ -133,6 +133,13 @@ IDs are checkpointed after that response. Only consumed IDs in the current
 bounded snapshot enter atomic `.os-receipt`, bound to session/peer/producer.
 The server validates its offered-ID allowlist and calls existing authenticated
 `/message/read` for exactly those IDs. Failed receipt HTTP requests retry.
+
+On hosts with `retryTurn()`, provider failures retry the unanswered turn after
+backoff. An unread DM already framed in the active transcript keeps its
+original envelope. Only new IDs are appended, including after a session
+restart. Recovery matches retained bodies against the current broker offer.
+If a host lacks the retry action, an already staged DM can be handled on the
+next ordinary turn.
 Automatic offers never enter legacy `pendingAckIds`, including shutdown.
 Graceful shutdown drains the sole poll/receipt worker and attempts a final
 receipt within the existing force-exit deadline.

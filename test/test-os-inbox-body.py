@@ -163,8 +163,8 @@ class Harness:
     def request(self, number, bodies):
         result = self.until(f"provider request {number}", lambda: next(
             (e for e in self.events("provider_request") if e["number"] == number), None))
-        self.require(f"request {number} contains actual DM BODY (not a check-inbox notice)",
-                     all(any(body in text for text in result["texts"]) for body in bodies))
+        self.require(f"request {number} contains each DM body exactly once",
+                     all(sum(text.count(body) for text in result["texts"]) == 1 for body in bodies))
         self.require("synthetic local model only", result["model"] == "inbox-body-local/local")
         self.no_checker()
         return result
@@ -180,7 +180,7 @@ class Harness:
                      e.get("entry", {}).get("type") == "custom_message" and
                      e["entry"].get("customType") == "cct-inbox"]
         matches = [m for m in messages if ident in m.get("details", {}).get("ids", [])]
-        self.require(f"DM {ident} in genuine cct-inbox custom message", bool(matches) and all(
+        self.require(f"DM {ident} in exactly one genuine cct-inbox custom message", len(matches) == 1 and all(
             m["details"].get("version") == 1 and m["details"].get("peerId") == self.peer_id and
             m["details"].get("sessionId") == self.marker["sessionId"] and body in json.dumps(m["content"], ensure_ascii=False)
             for m in matches))
@@ -205,7 +205,7 @@ class Harness:
     def setup(self):
         node = shutil.which("node")
         os_bin = Path(os.environ.get("CCT_OS_BIN") or shutil.which("os") or "").resolve()
-        assert node and os_bin.is_file() and os_bin.name == "cli.js" and "@the-omics-os/os/dist/bundle" in str(os_bin), os_bin
+        assert node and os_bin.is_file() and os_bin.name == "cli.js" and os_bin.with_name("cli-runtime.js").is_file(), os_bin
         loader = Path(subprocess.check_output([node, "--input-type=module", "-e",
             "import {createRequire} from 'node:module'; process.stdout.write(createRequire(" +
             json.dumps((RUNTIME / "package.json").as_uri()) + ").resolve('tsx'));"], text=True))
@@ -366,6 +366,8 @@ def run(h):
             h.quiet(2.3, 2, ids)
             h.release(2)
             h.ack(ids, 2)
+            for ident, body in zip(ids, bodies):
+                h.custom(ident, body)
             h.quiet(h.args.quiet_seconds, 2)
         elif h.args.case == "settle":
             body = "body-arrived-before-settle-18c"

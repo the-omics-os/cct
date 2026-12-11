@@ -36,11 +36,15 @@ class Fixture {
   session = "session-1"; peer = "peer-1"; producer = "producer-1"; mode = "rpc"; idle = true;
   failDispatch = false; failCheckpoint = false;
   entries: Entry[] = []; sends: { message: Envelope; options: { triggerTurn: boolean; deliverAs: string } }[] = [];
+  staged: Envelope[] = []; retries = 0; private startedSends = 0;
   statuses: string[] = []; notifications: string[] = [];
   hooks = new Map<string, (event: any, ctx: any) => any>();
   command: (args: string, ctx: any) => void = () => { throw new Error("command not registered"); };
   ctx = {
-    sessionManager: { getSessionId: () => this.session, getEntries: () => this.entries },
+    sessionManager: {
+      getSessionId: () => this.session, getEntries: () => this.entries,
+      buildSessionProjection: () => ({ messages: this.staged.map(message => ({ ...message, role: "custom" })) }),
+    },
     get mode() { return "rpc"; }, isIdle: () => this.idle,
     ui: { setStatus: (_key: string, value: string | undefined) => { this.statuses.push(value ?? ""); },
       notify: (text: string) => { this.notifications.push(text); } },
@@ -54,6 +58,7 @@ class Fixture {
     inboxExtension({
       on: (name, handler) => { this.hooks.set(name, handler); },
       sendMessage: (message, options) => { if (this.failDispatch) throw new Error("fixture dispatch failure"); this.sends.push({ message, options }); },
+      retryTurn: async () => { this.retries++; return true; },
       appendEntry: (customType, data) => {
         if (this.failCheckpoint) throw new Error("fixture checkpoint failure");
         this.entries.push({ type: "custom", customType, data: structuredClone(data) });
@@ -75,6 +80,8 @@ class Fixture {
   resume() { this.command("resume", this.ctx); }
   begin(human = false) {
     if (human) this.event("input", { source: "rpc" });
+    for (const { message } of this.sends.slice(this.startedSends)) this.staged.push(message);
+    this.startedSends = this.sends.length;
     const before = this.event("before_agent_start");
     this.idle = false; this.event("agent_start"); this.event("turn_start");
     return before?.message as Envelope | undefined;
@@ -177,9 +184,20 @@ try {
   test("provider error retries same DM after backoff, no newer DM required", f => {
     f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message); f.end("error");
     assert.equal(f.event("agent_before_settle", { outcome: "error", entries: [] }), undefined);
-    f.settle(); f.noReceipt(); f.tick(1_999); assert.equal(f.sends.length, 1);
-    f.tick(1); assert.equal(f.sends.length, 2); assert.deepEqual(f.sends[1].message.details.ids, [1]);
-    f.begin(); f.context(f.sends[1].message); f.end(); f.receipt([1]);
+    f.settle(); f.noReceipt(); f.tick(1_999); assert.equal(f.retries, 0);
+    f.tick(1); assert.equal(f.retries, 1); assert.equal(f.sends.length, 1);
+    f.begin(); f.context(f.staged[0]); f.end(); f.receipt([1]);
+  });
+  test("restored session retries an unchanged envelope and acknowledges it after success", f => {
+    f.offer(); f.tick(); f.begin(); f.context(f.staged[0]); f.end("error", "error"); f.settle();
+    for (let i = 1; i <= 3; i++) {
+      now += 60_000; f.offer(); f.tick();
+      assert.equal(f.retries, i); assert.equal(f.staged.length, 1);
+      f.begin(); f.context(f.staged[0]); f.end("error", "error"); f.settle(); f.noReceipt();
+    }
+    f.start(); f.offer([{ ...dm(), from_name: "Renamed sender" }]); f.tick(); f.noReceipt();
+    assert.equal(f.retries, 4); assert.equal(f.sends.length, 1);
+    f.begin(); f.context(f.staged[0]); f.end(); f.receipt([1]);
   });
   test("throwing dispatch retries same DM after backoff", f => {
     f.failDispatch = true; f.offer(); f.tick(); f.noReceipt();
@@ -188,14 +206,15 @@ try {
   });
   test("repeated failed responses keep retrying with capped backoff, no human needed", f => {
     for (let i = 0; i < 8; i++) {
-      now += 60_000; f.offer(); f.tick(); assert.equal(f.sends.length, i + 1, `retry ${i + 1} dispatched`);
-      f.begin(); f.context(f.sends.at(-1)!.message); f.end("error", "error"); f.settle();
+      now += 60_000; f.offer(); f.tick(); assert.equal(f.retries, i, `retry ${i} dispatched`);
+      assert.equal(f.sends.length, 1);
+      f.begin(); f.context(f.staged[0]); f.end("error", "error"); f.settle();
     }
     assert.equal(f.statuses.at(-1), "CCT: fixture | delivery failed", "footer keeps identity and a short exceptional state");
-    now += 59_999; f.offer(); f.tick(); assert.equal(f.sends.length, 8, "backoff is capped at 60s");
-    f.tick(1); assert.equal(f.sends.length, 9);
+    now += 59_999; f.offer(); f.tick(); assert.equal(f.retries, 7, "backoff is capped at 60s");
+    f.tick(1); assert.equal(f.retries, 8);
     f.begin(); f.context(f.sends.at(-1)!.message); f.end(); f.receipt([1]);
-    f.offer([]); f.settle(); f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 10, "success clears the backoff");
+    f.offer([]); f.settle(); f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 2, "success clears the backoff");
   });
   // Regression: a worker that never receives human input used to accumulate a
   // lifetime wake streak (20+) and then wait up to ten minutes for every DM.
@@ -224,10 +243,10 @@ try {
     f.mode = "tui"; f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message); f.end("aborted"); f.settle();
     now += 600_000; f.offer(); f.tick(); f.noReceipt(); assert.equal(f.sends.length, 1);
     f.event("input", { source: "extension" }); f.tick(); assert.equal(f.sends.length, 1, "extension cannot unpause Esc");
-    if (recovery === "resume") { f.resume(); f.tick(); assert.equal(f.sends.length, 2); }
+    if (recovery === "resume") { f.resume(); f.tick(); assert.equal(f.retries, 1); assert.equal(f.sends.length, 1); }
     else {
       f.event("input", { source: "interactive" }); f.tick(); assert.equal(f.sends.length, 1, "human preflight still has priority");
-      const message = f.begin()!; f.context(message); f.end(); f.receipt([1]);
+      assert.equal(f.begin(), undefined); f.context(f.staged[0]); f.end(); f.receipt([1]);
     }
   });
   test("master opt-out wins over remote opt-in/resume; human work still sees body", f => {
@@ -276,7 +295,7 @@ try {
     assert.equal(result?.continue, true); assert.deepEqual(result.entries.at(-1).details.ids, [2]);
     f.noReceipt();
     f.settle(); f.tick(1_999); assert.equal(f.sends.length, 1, "unconfirmed batch waits for failure backoff");
-    f.tick(1); assert.equal(f.sends.length, 2); assert.deepEqual(f.sends[1].message.details.ids, [1, 2]);
+    f.tick(1); assert.equal(f.sends.length, 2); assert.deepEqual(f.sends[1].message.details.ids, [2]);
   });
   for (const pause of ["preflight", "UI", "replacement", "fork", "non-idle"]) test(`${pause} prevents unsafe timer startup`, f => {
     f.offer();

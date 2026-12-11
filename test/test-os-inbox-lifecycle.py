@@ -177,12 +177,12 @@ class Lifecycle(body.Harness):
             self.host.wait(timeout=10)
         self.require("owned host graceful exit", self.host.returncode == 0)
 
-    def restart(self):
+    def restart(self, expect_auto_retry=False):
         old_session, old_peer = self.marker["sessionId"], self.peer_id
         session_file = self.marker["sessionFile"]
         self.require("real persisted session exists before restart", Path(session_file).is_file())
         self.stop_host()
-        self.require("process exit has not acknowledged cancelled body", all(self.read_at(m["id"]) is None for m in self.sent))
+        self.require("process exit has not acknowledged pending body", all(self.read_at(m["id"]) is None for m in self.sent))
         self.log_name, self.rpc_name = "provider-resumed.jsonl", "rpc-resumed.jsonl"
         control = self.root / "control-resumed"; control.mkdir(mode=0o700)
         self.control = control
@@ -199,8 +199,9 @@ class Lifecycle(body.Harness):
         self.require("same logical session and CCT identity revived in NEW process", self.marker["sessionId"] == old_session and
                      self.peer_id == old_peer and self.marker["pid"] == self.host.pid and self.host.pid != self.hosts[0].pid)
         self.until("fresh resumed feed", lambda: (body.json_file(self.cct / "flags" / f"{self.peer_id}.os-inbox") or {}).get("sessionId") == old_session)
-        self.quiet(self.args.quiet_seconds, 0, [m["id"] for m in self.sent])
-        self.require("same-session restart retains cancellation until human resumes", not self.events("provider_request"))
+        if not expect_auto_retry:
+            self.quiet(self.args.quiet_seconds, 0, [m["id"] for m in self.sent])
+            self.require("same-session restart retains cancellation until human resumes", not self.events("provider_request"))
 
     def close(self):
         # Base harness owns broker cleanup. Gracefully stop TUI before its RPC-only
@@ -238,6 +239,34 @@ class Lifecycle(body.Harness):
 
 def run(h):
     h.setup()
+    if h.args.case == "error-restart":
+        payload = "lifecycle-retried-body"
+        ident = h.dm(payload)
+        first = h.request(1, [payload])
+        for response in range(1, 4):
+            (h.control / "error-once").touch()
+            h.release(response)
+            h.until(f"provider request {response} failed", lambda: any(
+                e["number"] == response and e["reason"] == "error" for e in h.events("provider_finish")))
+            h.until("failed response settled", lambda: len(h.events("agent_settled")) >= response)
+            h.require("failed request leaves DM unread", h.read_at(ident) is None)
+            if response < 3:
+                retry = h.request(response + 1, [payload])
+                h.require("failed response retry preserves the model input", retry["texts"] == first["texts"])
+        h.restart(expect_auto_retry=True)
+        resumed = h.request(1, [payload])
+        h.require("resumed request preserves the model input", resumed["texts"] == first["texts"])
+        messages = body.records(Path(h.marker["sessionFile"]))
+        h.require("one original CCT envelope remains after failures and restart", len([
+            e for e in messages if e.get("type") == "custom_message" and e.get("customType") == "cct-inbox" and
+            ident in e.get("details", {}).get("ids", [])
+        ]) == 1)
+        h.require("DM still unread while resumed response is held", h.read_at(ident) is None)
+        h.release(1)
+        h.ack([ident], 1)
+        h.quiet(h.args.quiet_seconds, 1)
+        h.passed = True
+        return
     pending_response = 1
     if h.args.case == "compact":
         # A genuine completed human turn provides history to summarize. A lone
@@ -304,7 +333,7 @@ def run(h):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["esc", "restart", "compact", "reload"], required=True)
+    parser.add_argument("--case", choices=["esc", "restart", "error-restart", "compact", "reload"], required=True)
     parser.add_argument("--quiet-seconds", type=float, default=6.2)
     args = parser.parse_args()
     if not 2 <= args.quiet_seconds <= 60: parser.error("quiet interval must be 2..60 seconds")

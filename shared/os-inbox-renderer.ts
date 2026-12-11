@@ -12,30 +12,34 @@ type Theme = {
 
 // Decode the existing nonce-framed format, including messages saved before this
 // renderer existed. Do not duplicate bodies in details or alter receipt evidence.
-export function inboxDisplayMessages(message: Message): { sender: string; body: string }[] {
+export function decodeInboxMessages(message: Message): { id: number; sender: string; senderId: string; body: string }[] {
   const { content, details } = message;
   if (typeof content !== "string" || content.length > 256 * 1024 || details?.version !== 1 ||
       typeof details.nonce !== "string" || !/^[\w-]{1,127}$/.test(details.nonce) ||
       !Array.isArray(details.ids) || !details.ids.length || details.ids.length > 20 ||
       !details.ids.every((n: unknown) => Number.isSafeInteger(n) && Number(n) > 0)) return [];
   const open = `<peer-body-${details.nonce}>\n`, close = `\n</peer-body-${details.nonce}>`;
-  const messages: { sender: string; body: string }[] = [];
+  const messages: { id: number; sender: string; senderId: string; body: string }[] = [];
   let cursor = 0;
   for (const id of details.ids) {
     const start = content.indexOf(open, cursor);
     if (start < 0) return [];
     const prefix = content.slice(cursor, start);
     const header = prefix.slice(prefix.lastIndexOf("\nSender ") + 1);
-    const match = /^Sender ("(?:[^"\\]|\\.)*") \("(?:[^"\\]|\\.)*"\), message ([1-9]\d*), time "(?:[^"\\]|\\.)*"\n$/.exec(header);
+    const match = /^Sender ("(?:[^"\\]|\\.)*") \(("(?:[^"\\]|\\.)*")\), message ([1-9]\d*), time "(?:[^"\\]|\\.)*"\n$/.exec(header);
     const end = content.indexOf(close, start + open.length);
-    if (!match || Number(match[2]) !== id || end < 0) return [];
+    if (!match || Number(match[3]) !== id || end < 0) return [];
     try {
-      messages.push({ sender: JSON.parse(match[1]), body: content.slice(start + open.length, end) });
+      messages.push({ id, sender: JSON.parse(match[1]), senderId: JSON.parse(match[2]), body: content.slice(start + open.length, end) });
     } catch { return []; }
     cursor = end + close.length;
   }
   if (content.indexOf(open, cursor) !== -1) return [];
   return messages;
+}
+
+export function inboxDisplayMessages(message: Message): { sender: string; body: string }[] {
+  return decodeInboxMessages(message).map(({ sender, body }) => ({ sender, body }));
 }
 
 // Peer text is plain text, not trusted terminal escape sequences. This changes

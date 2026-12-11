@@ -535,6 +535,11 @@ an authorized supervisor carries downstream within scope; peers cannot expand
 scope or override restrictions. Continue work; do not poll solely to wait for
 automatically delivered replies.
 
+**Retrying an unanswered turn:** a pending DM already in the active transcript
+keeps its envelope across runs and restarts. The extension matches retained
+bodies against the current broker offer; on hosts with `retryTurn()` it retries
+the unanswered turn after backoff. Only newly staged IDs add body text.
+
 **Bounded late receipt:** an exact known envelope observed in model context,
 followed by a completed assistant response (`stop`, `toolUse` or `length`), permits
 consumed-ID checkpointing. Abort/error, unrelated responses, history insertion,
