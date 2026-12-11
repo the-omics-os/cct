@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- os: retries reuse the direct messages already staged in the active conversation, including after restarting the session. A completed response still marks those messages read. Use with os 1.4.614 for automatic retries without appending another copy.
+
 ## 0.2.8
 
 ### Fixed
