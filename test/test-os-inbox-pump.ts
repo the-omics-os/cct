@@ -216,6 +216,27 @@ try {
     f.begin(); f.context(f.sends.at(-1)!.message); f.end(); f.receipt([1]);
     f.offer([]); f.settle(); f.offer([dm(2)]); f.tick(); assert.equal(f.sends.length, 2, "success clears the backoff");
   });
+  test("an expired sign-in pauses delivery instead of retrying every minute; /cct-wake resume restarts it", f => {
+    const fail = (errorMessage: string) => {
+      f.event("turn_end", { outcome: "error", message: { role: "assistant", stopReason: "error", errorMessage }, entries: [] });
+      f.settle();
+    };
+    f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message);
+    fail("Error: Failed to authenticate: OAuth session expired and could not be refreshed");
+    f.noReceipt();
+    for (let i = 0; i < 10; i++) { now += 60_000; f.offer(); f.tick(); }
+    assert.equal(f.retries, 0, "no retry while the sign-in is broken");
+    assert.equal(f.statuses.at(-1), "CCT: fixture | paused: request error");
+    f.resume(); f.offer(); f.tick();
+    assert.equal(f.retries, 1, "/cct-wake resume restarts delivery");
+    f.begin(); f.context(f.staged[0]); f.end(); f.receipt([1]);
+  });
+  test("a transient provider error still retries with backoff", f => {
+    f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message);
+    f.event("turn_end", { outcome: "error", message: { role: "assistant", stopReason: "error", errorMessage: "529 Overloaded" }, entries: [] });
+    f.settle(); now += 60_000; f.offer(); f.tick();
+    assert.equal(f.retries, 1);
+  });
   // Regression: a worker that never receives human input used to accumulate a
   // lifetime wake streak (20+) and then wait up to ten minutes for every DM.
   test("every DM is delivered as soon as the agent rests: no rate, streak or human reset", f => {

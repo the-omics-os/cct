@@ -42,6 +42,9 @@ const token = (x: unknown): x is string => typeof x === "string" && /^[\w-]{1,12
 const id = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) > 0;
 const count = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
 const success = (x: unknown) => x === "stop" || x === "toolUse" || x === "length";
+// A provider error that another attempt cannot fix: an expired sign-in, a bad key, billing. Retrying
+// it every minute only fills the session; delivery pauses until the human acts.
+const FATAL_ERROR = /authenticat|unauthori[sz]ed|\b40[13]\b|oauth|\/login|sign(?:ed)?[ -]?in|api[ -]?key|credit balance|billing|permission denied|forbidden/i;
 
 function framedDm(m: Dm, nonce: string): string {
   return `Sender ${JSON.stringify(m.from_name ?? m.from_id)} (${JSON.stringify(m.from_id)}), message ${m.message_id}, time ${JSON.stringify(m.created_at)}\n` +
@@ -64,6 +67,10 @@ export default function inboxExtension(pi: Api): void {
   // Failure backoff only: a delivery that did not reach a completed response.
   // There is no rate or wake budget; a DM is delivered as soon as the agent rests.
   let nextAttempt = 0, failures = 0;
+  // The last provider error of the current run; reset when a run starts.
+  let fatalError: string | undefined;
+  // Why delivery is paused, when a provider error paused it; cancellation leaves it unset.
+  let pausedFor: string | undefined;
   let dispatched = false, dispatchAt = 0;
   let contextBatch: { peerId: string; ids: number[] } | undefined;
   const consumed = new Map<string, Set<number>>();
@@ -203,7 +210,11 @@ export default function inboxExtension(pi: Api): void {
   }
   // Operator switches only; no rate limits.
   function automaticAllowed(f: Feed, ctx: Context): boolean {
-    if (paused) { status(ctx, "paused after cancellation; inbox retained (/cct-wake resume or human input)", "paused"); return false; }
+    if (paused) {
+      if (pausedFor) status(ctx, pausedFor, "paused: request error");
+      else status(ctx, "paused after cancellation; inbox retained (/cct-wake resume or human input)", "paused");
+      return false;
+    }
     if (process.env.CCT_OS_AUTO_WAKE === "0") { status(ctx, "automatic delivery disabled; inbox retained", "auto-wake off"); return false; }
     if (!f.localBroker && process.env.CCT_OS_AUTO_WAKE_REMOTE !== "1") { status(ctx, "remote broker; automatic delivery disabled", "remote: auto-wake off"); return false; }
     return true;
@@ -275,7 +286,7 @@ export default function inboxExtension(pi: Api): void {
   function boundary(event: any, ctx: Context): any {
     if (!enabled(ctx)) return;
     if (event.outcome === "aborted") {
-      paused = true; contextBatch = undefined; status(ctx, "paused after cancellation; inbox retained", "paused"); return;
+      paused = true; pausedFor = undefined; contextBatch = undefined; status(ctx, "paused after cancellation; inbox retained", "paused"); return;
     }
     if (event.outcome === "error") { contextBatch = undefined; return; }
     const f = feed(ctx); if (!f) return;
@@ -294,7 +305,7 @@ export default function inboxExtension(pi: Api): void {
   function reset(): void {
     epoch++; if (timer) clearInterval(timer); timer = undefined;
     session = ""; running = humanRun = preflight = replacing = waitingUI = paused = receiptProblem = dispatched = false;
-    failures = nextAttempt = dispatchAt = 0; footerState = lastFooter = ""; knownPeer = undefined;
+    failures = nextAttempt = dispatchAt = 0; footerState = lastFooter = ""; knownPeer = undefined; fatalError = pausedFor = undefined;
     contextBatch = undefined; consumed.clear(); envelopes.clear(); attempted.clear(); poolEpisode = "";
   }
   pi.registerCommand("cct-wake", {
@@ -303,7 +314,7 @@ export default function inboxExtension(pi: Api): void {
       if (!enabled(ctx)) return;
       if (args.trim() === "resume") {
         if (running || !ctx.isIdle() || waitingUI) { ctx.ui.notify("CCT: cannot resume an active run/UI wait", "warning"); return; }
-        paused = preflight = replacing = false; failures = 0; nextAttempt = 0;
+        paused = preflight = replacing = false; pausedFor = undefined; failures = 0; nextAttempt = 0;
         status(ctx, "resumed; pending inbox considered on next tick");
       }
       ctx.ui.notify(`CCT direct inbox: ${reason}`, "info");
@@ -332,7 +343,7 @@ export default function inboxExtension(pi: Api): void {
   });
   pi.on("input", (event, ctx) => {
     if (!enabled(ctx) || event.source !== "interactive" && event.source !== "rpc") return;
-    paused = false; failures = 0; nextAttempt = 0;
+    paused = false; pausedFor = undefined; failures = 0; nextAttempt = 0;
     if (running) humanRun = true; else if (!replacing) preflight = true;
   });
   pi.on("before_agent_start", (event, ctx) => {
@@ -382,6 +393,10 @@ export default function inboxExtension(pi: Api): void {
   pi.on("turn_end", (event, ctx) => {
     if (!enabled(ctx)) return;
     const batch = contextBatch; contextBatch = undefined;
+    if (event.message?.stopReason === "error") {
+      const text = String(event.message.errorMessage ?? "").replace(/\s+/g, " ").trim();
+      fatalError = FATAL_ERROR.test(text) ? text.slice(0, 200) : undefined;
+    }
     if (batch && event.outcome === "completed" && event.message?.role === "assistant" && success(event.message.stopReason)) {
       const ids = consumed.get(batch.peerId) ?? new Set<number>();
       batch.ids.forEach(n => ids.add(n)); consumed.set(batch.peerId, ids);
@@ -404,8 +419,16 @@ export default function inboxExtension(pi: Api): void {
     running = humanRun = dispatched = false;
     const f = feed(ctx); if (f) {
       receipt(f, ctx);
-      if (pending(f).some(m => attempted.has(`${f.peerId}:${m.message_id}`)) && !paused) failure(ctx);
+      if (pending(f).some(m => attempted.has(`${f.peerId}:${m.message_id}`)) && !paused) {
+        if (fatalError) {
+          paused = true;
+          pausedFor = `paused: the model request failed and a retry will not fix it (${fatalError}); inbox retained. Fix it, then type anything or /cct-wake resume`;
+          status(ctx, pausedFor, "paused: request error");
+          if (ctx.mode === "interactive") ctx.ui.notify(`CCT: DM delivery paused. The model request failed: ${fatalError}. Fix it, then type anything or run /cct-wake resume.`, "warning");
+        } else failure(ctx);
+      }
     }
+    fatalError = undefined;
     attempted.clear();
     // No synchronous restart on settle; the timer respects cancellation/backoff.
   });

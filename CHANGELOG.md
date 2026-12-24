@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- os: a DM delivery that fails with a provider error a retry cannot fix (an expired sign-in such as `Failed to authenticate: OAuth session expired`, a bad API key, billing) no longer retries every minute without end. Delivery pauses, the footer shows `paused: request error` with the error, an interactive session gets one warning, and the inbox is kept. Fix the cause, then run `/cct-wake resume` or type into the session. Transient errors (overload, rate limits, network) still retry with backoff. Extension-only change. Test: `tsx test/test-os-inbox-pump.ts`.
+
 ## 0.2.9
 
 - os: retries reuse the direct messages already staged in the active conversation, including after restarting the session. A completed response still marks those messages read. Use with os 1.4.614 for automatic retries without appending another copy.

@@ -127,7 +127,8 @@ observer.
 There is no wake budget (since 0.2.8). A DM is delivered as soon as the agent rests: at a tool boundary, at the final
 settle boundary, or within one second when the session is idle. No rate or streak limit applies and no human reset is
 needed. Each batch is offered once per run; a batch without a completed response is retried after settle with backoff
-(2s, doubling, capped at 60s), and failures never stop retries. Old `cct-inbox-budget-v1` session entries are ignored.
+(2s, doubling, capped at 60s). Transient failures never stop retries; a provider error that a retry cannot fix (an
+expired sign-in, a bad API key, billing) pauses delivery until `/cct-wake resume` or human input. Old `cct-inbox-budget-v1` session entries are ignored.
 Nothing bounds a reply loop between two automatically woken agents; set `CCT_OS_AUTO_WAKE=0` where that is not
 acceptable.
 

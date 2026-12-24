@@ -119,7 +119,9 @@ notices, oversized bodies and recovery retain `cct_check_messages`.
   boundary, final settle boundary, or within 1s when idle). There is no rate or
   streak limit and no human reset is needed. A batch is offered once per run; a
   batch without a completed response is retried after settle with backoff (2s,
-  doubling, capped at 60s). Nothing bounds a reply loop between two automatically
+  doubling, capped at 60s). A provider error that a retry cannot fix (an expired
+  sign-in, a bad API key, billing) pauses delivery until `/cct-wake resume` or
+  human input. Nothing bounds a reply loop between two automatically
   woken agents; use `CCT_OS_AUTO_WAKE=0` where that is not acceptable.
 - **Cancellation and lifecycle:** Esc/abort retains unread work, pauses automatic
   delivery and never immediately restarts on settle. The pause is held in memory;
