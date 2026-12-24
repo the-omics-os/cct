@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.10
 
 ### Fixed
 
 - os: a DM delivery that fails with a provider error a retry cannot fix (an expired sign-in such as `Failed to authenticate: OAuth session expired`, a bad API key, billing) no longer retries every minute without end. Delivery pauses, the footer shows `paused: request error` with the error, an interactive session gets one warning, and the inbox is kept. Fix the cause, then run `/cct-wake resume` or type into the session. Transient errors (overload, rate limits, network) still retry with backoff. Extension-only change. Test: `tsx test/test-os-inbox-pump.ts`.
+
+Token-cost gate: a session receives nothing new. The change only stops retries; the envelope text and the boundary
+code are unchanged, and `safe boundaries preserve all existing entries` (pump test) still holds. Real release-candidate
+session (claude-bridge/claude-sonnet-5-6, os 1.5.0): three prompts and two automatically delivered DMs, 7 requests,
+both DMs acknowledged. `os cache-audit`: one miss, cause `server:thinking-drop` (the provider dropped earlier thinking
+blocks; not caused by CCT), no unexplained miss. Integration suite: 148 passed, 0 failed.
 
 ## 0.2.9
 
