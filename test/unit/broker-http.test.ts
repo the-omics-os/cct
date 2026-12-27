@@ -1,7 +1,10 @@
 // What a request may look like, which token a call needs in which mode, and the form of the answers.
 import http from "node:http";
 import net from "node:net";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { check, finish } from "../harness/check.ts";
+import { until } from "../harness/env.ts";
 import { request } from "../harness/http.ts";
 import { testBroker } from "./broker-helpers.ts";
 
@@ -63,30 +66,29 @@ for (const body of ["", "{", "[]", "null", "7", '"x"']) await refused(`body ${JS
 check("no refusal shows a stack", !/ at |node:/.test((await raw("POST", "/register", JSON_TYPE, "{")).text));
 
 console.log("--- Size");
-/** Sends `bytes` in pieces, with or without a declared length. */
-const big = (bytes: number, declared: boolean) => new Promise<{ status: number; text: string }>((ok) => {
+/** Sends `bytes` in pieces, with or without a declared length. `beforeEnd` runs when all but the last byte is written. */
+const big = (bytes: number, declared: boolean, beforeEnd: () => Promise<void> | void = () => {}) => new Promise<{ status: number; text: string }>((ok) => {
   const req = http.request(`${broker.url}/register`, { method: "POST", agent: false, headers: { ...JSON_TYPE, ...declared ? { "Content-Length": bytes } : {} } }, (res) => {
     let text = "";
     res.on("data", (data) => { text += data; }).on("end", () => ok({ status: res.statusCode!, text }));
   }).on("error", () => ok({ status: 0, text: "" }));
   const piece = Buffer.alloc(65_536, "x");
-  let left = bytes;
-  const more = () => {
+  let left = bytes - 1;
+  const more = async () => {
     while (left > 0) { const size = Math.min(left, piece.length); left -= size; if (!req.write(piece.subarray(0, size))) return void req.once("drain", more); }
-    req.end();
+    await beforeEnd();
+    req.end("x");
   };
-  more();
+  void more();
 });
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void, memory = () => { gc(); return process.memoryUsage().arrayBuffers; }, before = memory();
+let freed = 0;
 for (const declared of [true, false]) {
-  const { status, text } = await big(20_000_000, declared);
+  const { status, text } = await big(20_000_000, declared, async () => { await until("the memory is free again", () => memory() - before < 5_000_000, 2_000).then(() => freed++, () => {}); });
   check(`20 MB, ${declared ? "declared" : "in chunks"}: the client sees 413`, status === 413 && JSON.parse(text).code === "too_large", `${status} ${text}`);
 }
-const memory = () => process.memoryUsage().arrayBuffers, before = memory();
-let most = 0;
-const watch = setInterval(() => { most = Math.max(most, memory() - before); }, 2);
-await Promise.all(Array.from({ length: 6 }, () => big(20_000_000, false)));
-clearInterval(watch);
-check("the broker does not keep what is too large", most > 0 && most < 50_000_000, `${most / 1e6} MB for 120 MB`);
+check("and until then the broker keeps nothing of it", freed === 2);
 check("40 MB: the connection is cut", (await big(40_000_000, false)).status === 0);
 check("the next request works", (await me.heartbeat()).ok);
 const exactly = JSON.stringify({ ...me.auth, summary: "" });
