@@ -114,7 +114,7 @@ else
 fi
 
 # Notification tests include their own private broker/MCP subprocesses.
-for test in test-os-extension.ts test-os-notifications.ts test-os-notification-server.ts; do
+for test in e2e/os-inbox-pump.test.ts e2e/os-notification-server.test.ts; do
   NOTIFY_HOME=$(mktemp -d "$CCT_DIR/os-notify.XXXXXX")
   if HOME="$NOTIFY_HOME" CCT_DIR="$NOTIFY_HOME/.cct" node --import "$(dirname "$BROKER_TS")/node_modules/tsx/dist/loader.mjs" "$(dirname "$BROKER_TS")/test/$test"; then
     pass "$test"
@@ -124,11 +124,11 @@ for test in test-os-extension.ts test-os-notifications.ts test-os-notification-s
 done
 
 # Presence notices: own in-process broker on a private HOME/port. Runs alone
-# via `npm run test:presence`; a failure here does not stop later sections.
-if node --import "$(dirname "$BROKER_TS")/node_modules/tsx/dist/loader.mjs" "$(dirname "$BROKER_TS")/test/test-presence-notices.ts"; then
-  pass "test-presence-notices.ts"
+# via `node test/run.mjs test/unit/broker-presence-notices.test.ts`; a failure here does not stop later sections.
+if node --import "$(dirname "$BROKER_TS")/node_modules/tsx/dist/loader.mjs" "$(dirname "$BROKER_TS")/test/unit/broker-presence-notices.test.ts"; then
+  pass "unit/broker-presence-notices.test.ts"
 else
-  fail "test-presence-notices.ts"
+  fail "unit/broker-presence-notices.test.ts"
 fi
 
 # --- Start broker ---

@@ -47,6 +47,7 @@ kill_mcp_servers() {
 BROKER_PID=""
 cleanup() {
   [ -n "$BROKER_PID" ] && kill "$BROKER_PID" 2>/dev/null || true
+  [ -n "${HOST_PID:-}" ] && pkill -P "$HOST_PID" 2>/dev/null || true   # The stdin keeper outlives the host.
   pkill -f "$WORK/bin/codex" 2>/dev/null || true
   kill_mcp_servers
   rm -rf "$WORK"
