@@ -1,5 +1,5 @@
 // Start and end of the broker, and the table of its calls.
-import { chmodSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -16,7 +16,7 @@ import { lastError, log, logError } from "./log.ts";
 import { type PeerRow, findPeer, heartbeat, listPeers, register, rekey, setSummary, unregister } from "./peers.ts";
 import { poolsInUse, restoreAllMemberships } from "./pools.ts";
 import { connections, onlineIds, startPresence, waker } from "./presence.ts";
-import { BACKUP_DIR, migrate, schemaVersion } from "./schema.ts";
+import { BACKUP_DIR, databaseBytes, migrate, schemaVersion } from "./schema.ts";
 import { listServices, registerService, serviceHeartbeat } from "./services.ts";
 import { openWaits, wait } from "./wait.ts";
 
@@ -62,7 +62,7 @@ function status(): StatusResponse {
     ...health(),
     started_at: startedAt,
     migrated_at: meta("migrated_at") ?? null,
-    db_bytes: statSync(DB_PATH).size,
+    db_bytes: databaseBytes(),
     backups,
     waits: openWaits(),
     sessions: onlineIds().map(findPeer).filter((peer): peer is PeerRow => !!peer).map(({ id, name, runtime, cwd }) => {

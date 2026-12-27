@@ -31,7 +31,7 @@ const peers = new Map<string, Presence>();
 let looked = 0, awake = 0;
 
 /** Time since the start without sleep: one step between two looks counts for at most 10 s, so a sleeping computer takes nobody offline. */
-function awakeNow(): number {
+export function awakeNow(): number {
   const step = now() - looked;
   looked += step;
   if (step > LONG_ABSENCE_MS) keepIdentities();

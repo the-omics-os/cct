@@ -188,9 +188,11 @@ export function migrate(): void {
 }
 
 const sizeOf = (path: string) => statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+/** Much of a busy database is only in the WAL. */
+export const databaseBytes = (): number => sizeOf(DB_PATH) + sizeOf(`${DB_PATH}-wal`);
 
 function backup(schema: number): void {
-  const need = 2 * (sizeOf(DB_PATH) + sizeOf(`${DB_PATH}-wal`)) + SPARE_BYTES;
+  const need = 2 * databaseBytes() + SPARE_BYTES;
   const { bavail, bsize } = statfsSync(CCT_DIR);
   if (bavail * bsize < need) throw new Error(`not enough disk space to back up the database: need ${need} bytes`);
   const file = join(BACKUP_DIR, `cct-schema${schema}-${iso().replace(/[:.]/g, "-")}.db`), unfinished = `${file}.tmp`;
