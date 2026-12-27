@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { check, finish, skip } from "../harness/check.ts";
 import { REPO } from "../harness/env.ts";
-import { SessionFiles } from "./wait-files.ts";
+import { SessionFiles } from "./wake-files.ts";
 
 const dir = process.env.CCT_DIR!, me = process.pid;
 const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, CCT_DIR: dir };

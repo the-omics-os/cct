@@ -8,7 +8,7 @@ import { REPO, type Runtime, sleep, until } from "../harness/env.ts";
 import type { Done, Run } from "../harness/host.ts";
 import type { AgentOptions } from "../harness/sandbox.ts";
 import { sandbox } from "../harness/sandbox.ts";
-import { type Bare, bare, type Call, full, run, saw, SessionFiles, SHELLS } from "./wait-files.ts";
+import { type Bare, bare, type Call, full, run, saw, SessionFiles, SHELLS } from "./wake-files.ts";
 
 const box = await sandbox();
 const USAGE = "64||usage: cct wait [--max <seconds>]", QUIET = "0||";
@@ -263,7 +263,8 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     const q = t.start(["--max", "9"], "");
     await sleep(400);
     t.files.deliver({ id: 10 });
-    await sleep(400);
+    await sleep(500);
+    t.same("noted at once, before the second in which it collects more", t.files.text("told"), "10");
     t.files.deliver({ id: 11 });
     t.same("a burst: one line", await t.end(q), `0|${line(11, short, "DM:2")}|`);
     t.same("  and the waiter of the last Stop stays silent", await t.after(w, 2_500), "waits");
@@ -311,8 +312,12 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
       t.same(`${event}: the waiter gives up, no turn starts`, out(await full(t.a.agent, "wait.sh", t.input(event), { shell: t.shell, args: ["--hook"], env: { CCT_WAIT_TICK: "1" } })), QUIET);
     }
     t.same("cct wait still answers", out(await full(t.a.agent, "wait.sh", {}, { shell: t.shell, args: ["--max", "3"], env: { CCT_WAIT_TICK: "1" } })), `0|${line(7, "cct_check_messages")}|`);
-    const w = await t.waiter();
-    t.same("then space again", await t.end(w), wake(7));
+    // The disk fills up while a waiter waits: a folder in its place makes the marker unwritable.
+    rmSync(t.files.path("told"));
+    mkdirSync(t.files.path("told"));
+    t.same("an announcement that cannot be noted starts no turn", await t.ends("Stop"), QUIET);
+    rmSync(t.files.path("told"), { recursive: true });
+    t.same("then space again", await t.ends("Stop"), wake(7));
   }],
 
   ["no fifo", async (t) => {

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync }
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { sandbox } from "../harness/sandbox.ts";
-import { bare, type Call, full, run, saw, SessionFiles, SHELLS } from "./wait-files.ts";
+import { bare, type Call, full, run, saw, SessionFiles, SHELLS } from "./wake-files.ts";
 
 const box = await sandbox();
 const CHAT = "0199aaaa-0000-7000-8000-00000000000a", OTHER = "0199bbbb-0000-7000-8000-00000000000b", NEW = "0199cccc-0000-7000-8000-00000000000c";

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "no
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { sandbox } from "../harness/sandbox.ts";
-import { bare, type Call, full, run, saw, SHELLS } from "./wait-files.ts";
+import { bare, type Call, full, run, saw, SHELLS } from "./wake-files.ts";
 
 const box = await sandbox();
 const { agent, files, pid } = await bare(box, "claude", "session-1");

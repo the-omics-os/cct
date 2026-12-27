@@ -10,7 +10,7 @@ import { Codex } from "../harness/codex-host.ts";
 import { REPO, sleep, until } from "../harness/env.ts";
 import { Grok } from "../harness/grok-host.ts";
 import { type AgentOptions, sandbox } from "../harness/sandbox.ts";
-import { bare, SessionFiles } from "./wait-files.ts";
+import { bare, SessionFiles } from "./wake-files.ts";
 
 const box = await sandbox();
 const line = (id: number, label = "DM:1") => `New CCT mail, not an error: message #${id} arrived (${label}). Read it with the tool mcp__cct__cct_check_messages.`;
