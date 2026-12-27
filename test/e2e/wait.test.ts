@@ -352,6 +352,10 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     await sleep(1_500);
     t.same("one line per new message, and it goes on", `${text} ${w.ended}`, `${line(7, "cct_check_messages")}\n${line(9, "cct_check_messages", "DM:3")}\n false`);
     await t.stop(w);
+    const below = t.a.agent.run(["/bin/sh", "-c", `"${t.shell}" "${join(REPO, "wait.sh")}" --follow; true`], { env: { CCT_WAIT_TICK: "1" } });
+    await until("one below a shell waits", () => t.files.fifos.length);
+    process.kill(below.pid, "SIGTERM");
+    await until("it ends with that shell, so that a new one can start", () => !t.files.fifos.length, 5_000);
     t.files.wake = "-";
     t.files.publish();
     t.same("a one-shot run needs none", await t.end(t.start(["--follow"], "")), "0|CCT: this run needs no monitor.|");

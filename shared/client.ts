@@ -112,11 +112,12 @@ export class BrokerClient {
   }
 
   private async call(method: string, path: string, body?: object, options: CallOptions = {}): Promise<Answer<any>> {
-    const local = localToken(this), first = this.token || local;
+    const first = this.token || localToken(this);
     let answer = await this.request(method, path, body, options, first);
     if (answer.status === 401) {
-      // The tokens may have changed since this process started, or CCT_TOKEN is a leftover.
-      const { token, lan_token } = readConfig();
+      // The tokens may have changed since this process started, or CCT_TOKEN is a leftover. A broker that starts takes the port before it
+      // writes broker.json, so the local token may also have appeared only now.
+      const { token, lan_token } = readConfig(), local = localToken(this);
       for (const other of new Set([token, local, local && lan_token])) {
         if (!other || other === first) continue;
         const next = await this.request(method, path, body, options, other);

@@ -3,7 +3,9 @@
 [ -n "$GROK_HOOK_EVENT" ] && exit 0                            # grok loads Claude's hooks too
 . "${BASH_SOURCE%/*}/hook-common.sh" || exit 0
 read_input 2048; field hook_event_name; EVENT="${V:-PreToolUse}"; fired claude
-K="$S/$PPID"
+# Where /bin/sh is dash, as on Linux, the shell that runs this command stays between Claude and the hook. /proc names its parent.
+P=$PPID; { read -r _ G _ V _ < "/proc/$P/stat"; } 2>/dev/null && case "$G" in '(sh)'|'(dash)') P=$V ;; esac
+K="$S/$P"
 if pick "$K".*.state; then HAVE=1
 elif alive "$CLAUDE_PID" && pick "$S/$CLAUDE_PID".*.state; then
   # A Claude without CCT that an agent started in its shell may have inherited the variable. The mail of that agent is not for it.
@@ -28,7 +30,7 @@ field tool_name
 case "$V" in *cct_check_messages) CHECK=1 ;; ''|*cct_*|*__cct|ToolSearch) pass ;; esac
 if [ -n "$HAVE" ]; then
   [ -z "$CHECK" ] && news || pass
-else old "$_CCT/pidmaps/${PPID}_"* || pass; fi
+else old "$_CCT/pidmaps/${P}_"* || pass; fi
 subagent && pass                                               # it must not empty the inbox of its main agent
 [ -n "$LONG" ] && pass                                         # writing a long call again costs more than a later notice
 tell "$ID" || pass

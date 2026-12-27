@@ -138,6 +138,16 @@ test("after a 401 the client reads the tokens again and keeps the one that works
   assert.deepEqual(await broker.get("/health"), { ok: false, error: "unauthorized", code: "unauthorized" });
 });
 
+test("a send that arrives while the broker starts finds the token that is written a moment later", async () => {
+  write("broker.json", { pid: 4_194_000, port: PORT });   // of the broker that has just died
+  handle = (request, res, n) => {
+    if (n === 1) localBroker();
+    if (token(request) === LOCAL) answer(res, good); else answer(res, { ok: false, error: "unauthorized" }, 401);
+  };
+  assert.equal((await client().send({ ...me, to: "ann", body: "hi" } as any)).ok, true);
+  assert.equal(seen[0].body.client_key, seen[1].body.client_key);
+});
+
 test("a 401 from another machine gets neither the local nor the LAN token", async () => {
   write("config.json", { token: "wrong", lan_token: "lan" });
   handle = (_, res) => answer(res, { ok: false, error: "unauthorized" }, 401);

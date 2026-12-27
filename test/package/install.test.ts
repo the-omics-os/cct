@@ -190,7 +190,7 @@ try {
   r = cli(a, ["install", "--codex"], h.env);
   text = h.read(".codex/config.toml");
   check("an old installation is replaced, what the user added stays", r.code === 0 && !text.includes("/old/cct") && !text.includes("7888")
-    && text.includes('env = { CCT_RUNTIME = "codex", MINE = "1" }') && text.includes('"MINE", "CODEX_SESSION_ID"\n]') && text.includes("# thread")
+    && text.includes('env = { CCT_RUNTIME = "codex", MINE = "1" }') && text.includes('"MINE", "CODEX_SESSION_ID", "CODEX_HOME"\n]') && text.includes("# thread")
     && text.includes("[mcp_servers.cct.tools]") && text.split("[[hooks.PreToolUse]]").length === 2, r.all + text);
   cli(a, ["uninstall", "--codex"], h.env);
   check("uninstall removes the server, its subtables and every hook", !h.read(".codex/config.toml").includes("mcp_servers.cct") && !h.read(".codex/config.toml").includes("hooks."), h.read(".codex/config.toml"));

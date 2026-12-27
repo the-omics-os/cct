@@ -10,7 +10,8 @@ import { DEFAULT_URL, hookCommand, reportForeign, rowsOf, withoutCopies, type Ch
 export const codexConfig = () => join(CODEX_HOME, "config.toml");
 
 const MARK = "# added by cct";
-const ENV_VARS = ["CODEX_THREAD_ID", "CODEX_SESSION_ID"];
+/** Codex hands only these to the server. `codex queue` finds no chat of a Codex with its own CODEX_HOME without it. */
+const ENV_VARS = ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_HOME"];
 const q = (text: string) => JSON.stringify(text);
 const eventOf = (name: string) => /^hooks\.([^.]+)\.hooks$/.exec(name)?.[1];
 const ourHook = (table: Table) => table.array && eventOf(table.name) !== undefined

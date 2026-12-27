@@ -106,6 +106,7 @@ SEEN=$SECONDS; AG=""; AT=$SECONDS
 while :; do
   [ -n "$END" ] && leave 0
   alive "$H" || { [ "$MODE" = plain ] && leave 1; leave 0; }
+  [ "$MODE" = follow ] && ! alive "$PPID" && leave 0           # grok may end only the shell that it started the monitor with
   mine || leave 0
   [ "$MODE" = hook ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; leave 0; }   # before Claude Code ends it
   if due; then
