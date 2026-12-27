@@ -1,6 +1,6 @@
 // wait.sh in its three forms, as a child of the agent program, with session files written here. Cases run side by side, each with
 // a host process of its own.
-import { existsSync, mkdirSync, copyFileSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, copyFileSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
@@ -80,6 +80,20 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     for (let id = 1; id <= 8; id++) { t.files.deliver({ id, pool: `pool-${id}`, urgency: "now" }); await sleep(60); }
     t.same("one wake for all, at most 5 names", await t.end(w), wake(8, "pool-1:1,pool-2:1,pool-3:1,pool-4:1,pool-5:1,+3"));
     t.same("noted as one", t.files.text("told"), "8");
+  }],
+
+  ["somebody else tells within the second", async (t) => {
+    // `cct wait` in the same turn: it notes the first message at once, and the second one when its own second is over.
+    const w = await t.waiter();
+    t.files.deliver({ id: 7 });
+    await sleep(400);
+    t.files.write("told", "7\n");
+    t.files.deliver({ id: 8 });
+    await sleep(900);
+    t.files.write("told", "8\n");
+    t.same("no wake, neither for the first message nor for the second", await t.after(w, 1_800), "waits");
+    t.files.deliver({ id: 9 });
+    t.same("the next one wakes", await t.end(w), wake(9, "DM:3"));
   }],
 
   ["a check within the second", async (t) => {
@@ -250,6 +264,20 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
       t.same(`${signal}: 0, at once, no fifo`, `${await t.end(v)} ${performance.now() - began < 2_000} ${t.files.fifos.length}`, `${QUIET} true 0`);
     }
   }],
+  ["signals at the end of a tick", async (t) => {
+    // Bash 3.2 lost control when the alarm of its `read -t` met a trap that ended the script: one in eight spun for ever or was killed.
+    let stuck = 0, good = 0;
+    for (let round = 0; round < 3; round++) await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+      const w = t.start(["--max", "60"], ""), fifo = () => t.files.path(`${w.pid}.fifo`);
+      await until("it waits", () => w.pid && existsSync(fifo()));
+      await sleep(1_000 + i * 1.5 - (Date.now() - statSync(fifo()).birthtimeMs));
+      for (const signal of ["SIGHUP", "SIGTERM"] as const) try { process.kill(w.pid, signal); } catch { /* It has ended. */ }
+      let how = await t.after(w, 1_500);
+      if (how === "waits") { w.end(); how = await t.after(w, 2_000); }   // The alarm came first and the signal was lost; the next one ends it.
+      if (how === "waits") { stuck++; w.end("SIGKILL"); } else if (how.startsWith("0|")) good++;
+    }));
+    check(`${t.name}: none is stuck, ${good} of 24 end with 0`, !stuck && good >= 20, `${stuck} stuck`);
+  }],
   ["SIGKILL of the agent program", async (t) => {
     // Its waiter is in a session of its own, so that no signal of the closed terminal reaches it.
     const perl = ["perl", "-e", "use POSIX; POSIX::setsid(); exec @ARGV"];
@@ -282,6 +310,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 11 });
     t.same("a burst: one line", await t.end(q), `0|${line(11, short, "DM:2")}|`);
     t.same("  and the waiter of the last Stop stays silent", await t.after(w, 2_500), "waits");
+    await t.stop(w);
     t.files.write("told", "");
     const killed = t.start(["--max", "9"], "");
     await until("it has noted the message", () => t.files.text("told") === "11", 5_000);

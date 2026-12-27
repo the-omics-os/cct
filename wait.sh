@@ -71,7 +71,12 @@ if [ "$MODE" != plain ]; then
   get "$K.waiter"; if alive "$G" && [ -p "$K.$G.fifo" ]; then [ "$MODE" = hook ] || say "CCT: a monitor already runs."; exit 0; fi
 fi
 FIFO="$K.$$.fifo"; OWED=-                                       # OWED: noted as told, but not said yet
-trap 'rm -f "$FIFO"; get "$K.told"; [ "$G" = "$OWED" ] && clear "$K.told"' EXIT; trap 'exit 0' TERM INT HUP
+# Bash 3.2 runs a trap inside the signal handler. If it ended the script there, the alarm of `read -t` or a second signal could
+# hit it, and the process would spin for ever. So it leaves a note and wakes the read, and the loop ends the script. The traps are
+# single words, because the parser must not be interrupted either.
+note() { END=1; echo >&3; } 2>/dev/null
+gone() { trap "" TERM INT HUP; rm -f "$FIFO"; get "$K.told"; [ "$G" = "$OWED" ] && clear "$K.told"; }
+END=""; trap note TERM INT HUP; trap gone EXIT
 mkfifo "$FIFO" 2>/dev/null || [ -p "$FIFO" ] && exec 3<>"$FIFO"   # the server writes a line into it at every change
 [ "$MODE" = plain ] || put "$K.waiter" "$$"
 
@@ -81,19 +86,22 @@ due() { # is there a message to announce?
   SEEN=$SECONDS
   [ "$MODE" = plain ] && { WID=$BID; [ "$BID" -gt 0 ]; return; }
   get "$K.hold"; [ "$WID" -gt 0 ] && [ "$G" != esc ] || return 1
-  num "$K.told"; [ "$WID" -gt "$G" ] && return 0
+  num "$K.told"; TOLD=$G; [ "$WID" -gt "$G" ] && return 0
   again; [ "$G" = "$AG" ] || { AG=$G; AT=$SECONDS; }           # the time counts from the moment this line was first seen
   [ "$A" -gt 0 ] && [ -n "${AGAIN[A - 1]}" ] && [ $((SECONDS - AT)) -ge "${AGAIN[A - 1]}" ]
 }
 SEEN=$SECONDS; AG=""; AT=$SECONDS
 while :; do
+  [ -n "$END" ] && exit 0
   alive "$H" || { [ "$MODE" = plain ] && exit 1; exit 0; }
   mine || exit 0
   [ "$MODE" = hook ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; exit 0; }   # before Claude Code ends it
   if due; then
     [ "$MODE" = plain ] && { OWED=$BID; tell "$BID"; }          # at once: the waiter of this session must stay silent
-    sleep 1                                                    # collects a burst; a check, a hook or Esc can come first
+    WAS=$TOLD; sleep 1                                         # collects a burst; a check, a hook or Esc can come first
+    [ -n "$END" ] && exit 0
     if due; then
+      [ "$TOLD" = "$WAS" ] || continue                         # somebody else tells the agent right now, maybe this message too
       tell "$BID" || [ "$MODE" = plain ] || exit 0             # full disk: better silent than a turn after every turn
       M="New CCT mail, not an error: message #$WID arrived ($LABEL). Read it with the tool $TOOL."
       [ "$MODE" = hook ] && { printf '%s\n' "$M" >&2; exit 2; }
