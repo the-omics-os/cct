@@ -33,6 +33,12 @@ Setup for os: [docs/os.md](docs/os.md). WSL2: [docs/WSL_INSTALL.md](docs/WSL_INS
 
 ## How it works
 
+<p align="center">
+  <img src="docs/assets/cct-how-it-works.svg" alt="You ask one agent to tell another something. CCT stores the message, the idle agent wakes up and reads it, and its answer reaches everyone in the pool." width="100%">
+</p>
+
+<p align="center"><sub>One message, from the request to the pool. A drawing with invented content, not a screenshot.</sub></p>
+
 ```mermaid
 flowchart LR
   subgraph sessions [Agent sessions]
