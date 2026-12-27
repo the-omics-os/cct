@@ -33,10 +33,15 @@ if (WHAT === "foreign") {
   const connection = { pid: 999_983, pid_start: "Thu_Jan__1_00:00:00_1970" };
   const { data } = (await call("/register", { ...connection, cwd: "/elsewhere", session_key: "foreign", name: "foreign" })).json;
   const auth = { peer_id: data.id, peer_secret: data.secret };
-  for (let i = 0; i < 4; i++) { await sleep(9_000); await call("/heartbeat", { ...auth, ...connection }); }
-  const peers = (await call("/list-peers")).json.data.map((peer: any) => peer.id);
-  check("after a sweep the peer with a foreign process number is online", peers.includes(data.id), peers.join());
-  check("and so are the old sessions of other machines", a.alive && b.alive && peers.includes(a.id) && peers.includes(b.id), peers.join());
+  // The broker looks every 30 s. It is asked every second, because the next heartbeat would hide that somebody was taken for gone.
+  const everybody = { "the foreign process": data.id, a: a.id, b: b.id }, lost: string[] = [];
+  for (let second = 1; second <= 36; second++) {
+    await sleep(1_000);
+    const online = (await call("/list-peers")).json.data.map((peer: any) => peer.id);
+    for (const [name, id] of Object.entries(everybody)) if (!online.includes(id)) lost.push(`${name} after ${second} s`);
+    if (second % 9 === 0) await call("/heartbeat", { ...auth, ...connection });
+  }
+  check("a peer with a foreign process number and the old sessions of other machines are online all the time", !lost.length && a.alive && b.alive, lost.join(", "));
   const sent = await surface.send(a, b.id, "tok-1-end"), got = await surface.check(b);
   check("they talk as before", got.tokens.includes(1), `${sent.text}\n${got.text}`);
   same("without the token nothing works", (await call("/list-peers", {}, ip, {})).status, 401);

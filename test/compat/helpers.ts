@@ -41,26 +41,26 @@ export async function cct(box: Sandbox, repo: string, args: string[], extra: Rec
 }
 
 /** A session without a program, which speaks as servers of 0.2.x do. Its process is the test, so an old broker sees it alive. */
-export async function oldSession(box: Sandbox, key: string | null, fields: object = {}) {
-  const connection = { pid: process.pid, pid_start: pidStart() };
-  const { data, error } = await box.post("/register", { ...connection, cwd: box.work, session_key: key, name: key ?? "guest", ...fields }, { old: true });
+export async function oldSession(box: Sandbox, key: string | null, fields: { pid?: number; pid_start?: string } = {}) {
+  const connection = { pid: process.pid, pid_start: pidStart(), ...fields };
+  const { data, error } = await box.post("/register", { ...connection, cwd: box.work, session_key: key, name: key ?? "guest" }, { old: true });
   if (!data) throw new Error(`register ${key}: ${error}`);
   const auth = { peer_id: data.id as string, peer_secret: data.secret as string };
   return {
-    id: data.id as string, auth, connection,
+    key, id: data.id as string, auth, connection,
     post: (path: string, body: object = {}) => box.post(path, { ...auth, ...body }, { old: true }),
     close: () => box.post("/unregister", { ...auth, ...connection }, { old: true }),
   };
 }
 
 /** The same for a session of 0.3.0. */
-export async function newSession(box: Sandbox, key: string, fields: object = {}, o: { token?: string } = {}) {
-  const connection = { pid: process.pid, pid_start: `${key}-${Math.random()}` };
+export async function newSession(box: Sandbox, key: string, { pid, pid_start, ...fields }: { pid?: number; pid_start?: string; [field: string]: unknown } = {}, o: { token?: string } = {}) {
+  const connection = { pid: pid ?? process.pid, pid_start: pid_start ?? `${key}-${Math.random()}` };
   const { data, error } = await box.post("/register", { ...connection, cwd: box.work, session_key: key, name: key, name_is_explicit: true, ...fields }, o);
   if (!data) throw new Error(`register ${key}: ${error}`);
   const auth = { peer_id: data.id as string, peer_secret: data.secret as string };
   return {
-    id: data.id as string, auth, connection,
+    key, id: data.id as string, auth, connection,
     post: (path: string, body: object = {}) => box.post(path, { ...auth, ...connection, ...body }, o),
     close: () => box.post("/unregister", { ...auth, ...connection }, o),
   };

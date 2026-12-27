@@ -1,7 +1,10 @@
-// test: cases two-processes; own-broker; services; cli v0.2.4; cli v0.2.10
-// M11: an old and a new process of one session. M10: an old session starts its own broker on the migrated database. M19: services
-// without a token on an upgraded database. M16: the new command line with an old broker.
+// test: cases two-processes; own-broker; disarmed; services; cli v0.2.4; cli v0.2.10
+// M11: an old and a new process of one session. M10: an old session starts its own broker on the migrated database; in a folder that the
+// runbook disarmed it starts the new one. M19: services without a token on an upgraded database. M16: the new command line with an old broker.
 import { spawnSync } from "node:child_process";
+import { cpSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { check, finish } from "../harness/check.ts";
 import { sleep, until } from "../harness/env.ts";
 import { sandbox } from "../harness/sandbox.ts";
@@ -52,6 +55,24 @@ if (WHAT === "own-broker") {
   // Nobody told the sandbox about the broker that the old session started.
   for (const pid of listener(box.env.CCT_PORT)) process.kill(pid, "SIGTERM");
   await until("it ends", () => !listener(box.env.CCT_PORT).length);
+}
+
+if (WHAT === "disarmed") {
+  const folder = join(box.root, "disarmed"), TOKEN = "token-of-this-test";
+  cpSync(exportRef("018b41a"), folder, { recursive: true, verbatimSymlinks: true });
+  renameSync(join(folder, "broker.ts"), join(folder, "broker.ts.pre-0.3.0"));
+  writeFileSync(join(folder, "broker.ts"), `for (const k of Object.keys(process.env)) if (k.startsWith("CCT_") && k !== "CCT_DIR" && k !== "CCT_PORT") delete process.env[k];
+await import("${pathToFileURL(join(REPO, "broker.ts"))}");
+`);
+  await box.stopBroker();
+  check("cct lan-start", (await cct(box, REPO, ["lan-start", "--token", TOKEN, "--bind", "127.0.0.1"])).code === 0);
+  await box.stopBroker("SIGKILL");
+  // The address is left over from an earlier `cct lan-start`, which passed it on to its sessions.
+  const old = await box.agent("old", { repo: folder, env: { CCT_TOKEN: TOKEN, CCT_HOST: "0.0.0.0" } });
+  const health = (await box.post("/health", {}, { method: "GET", old: true })).data;
+  same("an old session starts the new broker, as protected as before", `${health.protocol} ${health.auth}`, "2 lan");
+  same("  on the stored address", JSON.parse(readFileSync(join(box.dir, "broker.json"), "utf8")).host, "127.0.0.1");
+  check("  and works with it", (await surface.send(old, old.id, "tok-1-end")).ok && (await surface.check(old)).tokens.includes(1));
 }
 
 if (WHAT === "services") {

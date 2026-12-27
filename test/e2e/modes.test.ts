@@ -148,13 +148,17 @@ if (WHAT === "cuts") {
   await sleep(4_000);
   await wake(2, "504");
   check("  the proxy did answer 504", proxy.log.some((entry) => entry.status === 504));
-  const busy = http.createServer((_request, reply) => { reply.writeHead(503); reply.end(); }), upstream = proxy.settings.upstream;
-  proxy.settings.upstream = await freePort();
-  await new Promise<void>((ok) => busy.listen(proxy.settings.upstream, "127.0.0.1", ok));
+  /** Puts another server between proxy and broker. Returns what takes it away again. */
+  const between = async (answer: http.RequestListener) => {
+    const server = http.createServer(answer), port = await freePort(), broker = proxy.settings.upstream;
+    await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
+    proxy.settings.upstream = port;
+    return () => { proxy.settings.upstream = broker; server.close(); };
+  };
+  const recovered = await between((_request, answer) => { answer.writeHead(503).end(); });
   await until("503", () => proxy.log.some((entry) => entry.status === 503), 8_000);
   await sleep(2_000);
-  proxy.settings.upstream = upstream;
-  busy.close();
+  recovered();
   await wake(3, "503");
   const asked = proxy.log.filter((entry) => entry.status === 503).length;
   check("  asked again with growing pauses, not in a loop", asked >= 2 && asked <= 8, `${asked}`);
@@ -179,7 +183,18 @@ if (WHAT === "cuts") {
   proxy.settings.dropReused = 0;
   check("a send was dropped unanswered", dropped(), JSON.stringify(proxy.log.slice(-10)));
   const got = (await surface.check(sender)).tokens;
-  same("each message is stored once", got.join(), tokens.join());
+  same("each message arrives once", got.join(), tokens.join());
+  let lost = 0;   // The broker stores the message, but its first answer never gets back.
+  const repaired = await between((request, answer) => {
+    request.pipe(http.request({ host: "127.0.0.1", port: box.env.CCT_PORT, method: request.method, path: request.url, headers: request.headers, agent: false }, (reply) => {
+      if (request.url === "/message/send" && !lost++) reply.resume().on("end", () => request.socket.destroy());
+      else reply.pipe(answer.writeHead(reply.statusCode!, reply.headers));
+    }));
+  });
+  const again = await surface.send(window.agent, sender.id, "tok-20-end");
+  repaired();
+  check("a send whose answer is lost is repeated and succeeds", again.ok && lost === 2, `${lost} ${again.text}`);
+  same("  and is stored once", (await surface.check(sender)).tokens.join(), "20");
   const reply = await new Promise<http.IncomingMessage>((ok) => http.get(`${box.url}/health`, { agent: new http.Agent({ keepAlive: true }) }, ok));
   reply.resume();
   check("the broker keeps idle connections at least 65 s", Number(/timeout=(\d+)/.exec(String(reply.headers["keep-alive"]))?.[1]) >= 65, String(reply.headers["keep-alive"]));
