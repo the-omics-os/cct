@@ -106,7 +106,9 @@ async function walk(headers: Record<string, string>): Promise<string[]> {
   return without.sort();
 }
 check("only these calls are open; a new one needs a reason", Object.entries(routes).filter(([, route]) => route !== "gone" && route.access !== "token").map(([key]) => key.split(" ")[1]).sort().join(" ")
-  === "/health /heartbeat /register /service/heartbeat /service/register /services /set-summary /unregister");
+  === ["/health /heartbeat /list-peers /message/peek /message/read /message/send /message/send-cli /message/unread-count /pool/clear-idle /pool/create /pool/create-cli",
+    "/pool/invite /pool/invite-cli /pool/join /pool/leave /pool/list /pool/propose-release /pool/release-status /pool/set-idle /pool/status /pool/update-metadata",
+    "/pool/vote-release /register /service/heartbeat /service/register /services /set-summary /unregister"].join(" "));
 const listed = (...access: string[]) => Object.entries(routes).filter(([, route]) => route !== "gone" && access.includes(route.access)).map(([key]) => key).sort();
 check("open: without a token only the calls of 0.2.x answer", (await walk({})).join() === listed("public", "open").join() && listed("token").length > 3);
 check("open: with a wrong token the same", (await walk({ Authorization: "Bearer nope" })).join() === listed("public", "open").join());
