@@ -18,8 +18,8 @@ done
 e=$'\033'; row="$e[2mCCT ${NAME//[[:cntrl:]]/}$e[0m"
 if [ "$N" -gt 0 ]; then
   row="$row · $e[1;33m✉"
-  IFS=, read -r -a tokens <<< "${LABEL//[[:cntrl:]]/}"
-  for t in "${tokens[@]}"; do case "$t" in
+  set -f; IFS=,
+  for t in ${LABEL//[[:cntrl:]]/}; do case "$t" in
     DM:*) row="$row DM(${t#DM:})" ;;
     *:*) row="$row @${t%:*}(${t##*:})" ;;
     *) row="$row $t" ;;                                        # "+3": more pools than the label names
