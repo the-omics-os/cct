@@ -130,6 +130,23 @@ test("a change of conversation while the broker is away reaches nobody under the
   assert.deepEqual([...broker.online], ["peer0002"]);
 });
 
+test("a tool call that cannot follow the conversation in time fails; it never goes on under the old identity", async () => {
+  const { broker, self, adapter, identity } = await start();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  broker.faults.set("/peer/rekey", async () => { await new Promise((resolve) => setTimeout(resolve, 30_000)); FakeBroker.unreachable()(); });
+  go(adapter, "two", true);
+  void identity.follow();
+  await settle();
+  go(adapter, "other");
+  let error: any;
+  void self.loop.ready().catch((reason) => { error = reason; });
+  for (let i = 0; i < 11; i++) { mock.timers.tick(1_000); await settle(); }
+  assert.equal(error?.name, "BrokerUnreachable");
+  broker.faults.clear();
+  for (let i = 0; i < 20; i++) { mock.timers.tick(1_000); await settle(); }
+  assert.equal((await self.loop.ready()).id, "peer0002");
+});
+
 test("a program without an ID gets a random key, once and for the whole process", async () => {
   const { broker, adapter, identity, keys, self } = await start(new FakeBroker(), runtime({ now: { id: "", cleared: false } }));
   assert.match(keys()[0], /^once:[0-9a-f]{32}$/);

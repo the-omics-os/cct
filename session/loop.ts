@@ -88,9 +88,10 @@ export class Loop {
   /** Registered, and for the conversation that runs now. A tool call can come before the program tells its session or before a broker runs. */
   async ready(): Promise<Me> {
     for (let end = Date.now() + READY_MS; ;) {
-      let problem: unknown = this.away;
-      await within(end - Date.now(), this.identity.follow().catch((error) => { problem = error; }));
-      if (this.identity.me) return this.identity.me;
+      // Stands as long as the step is under way: nothing but a silent broker can hold it up. Until its end `me` may be of the last conversation.
+      let problem: unknown = new BrokerUnreachable(`no answer from ${this.client.url}`);
+      await within(end - Date.now(), this.identity.follow().then(() => { problem = undefined; }, (error) => { problem = error; }));
+      if (!problem && this.identity.me) return this.identity.me;
       if (this.stopped) throw new Error("the session ends");
       if (Date.now() >= end) {
         if (!this.identity.goWithoutChat()) throw before(problem) ?? new Error("this session is not registered");
