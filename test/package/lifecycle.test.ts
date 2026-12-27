@@ -35,10 +35,10 @@ try {
   r = run("kill");
   check("kill stops the broker and leaves the marker", r.code === 0 && !listeners().length && existsSync(join(dir, "broker.stopped")), r.all);
 
-  const foreign = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end("hello")).listen(${port}, "127.0.0.1", () => console.log("up"))`], { env: b.env, stdio: ["ignore", "pipe", "ignore"] });
+  const foreign = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => s.end(JSON.stringify({ ok: true, data: { status: "ok", peers: 0, pools: 0 } }))).listen(${port}, "127.0.0.1", () => console.log("up"))`], { env: b.env, stdio: ["ignore", "pipe", "ignore"] });
   await new Promise((ok) => foreign.stdout.once("data", ok));
   r = run("kill");
-  check("kill never signals a foreign listener", r.code === 1 && r.err.includes("which is not a CCT broker. Nothing stopped.") && alive(foreign.pid!), r.all);
+  check("kill never signals a foreign program, even one that answers like a broker", r.code === 1 && r.err.includes("which is not a CCT broker. Nothing stopped.") && alive(foreign.pid!), r.all);
   r = run("restart");
   check("restart leaves a foreign listener alone", r.code === 1 && alive(foreign.pid!), r.all);
   foreign.kill("SIGKILL");

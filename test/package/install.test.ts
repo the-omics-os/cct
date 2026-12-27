@@ -108,6 +108,12 @@ try {
   check("Codex hooks need approval, and policy never refuses sending", r.out.includes("run /hooks and approve") && r.out.includes('policy "never"'), r.all);
   r = cli(a, ["install", "--codex"], h.env);
   check("a second install writes nothing", h.read(".codex/config.toml") === text && h.backups("real/config.toml").length === 1 && !r.out.includes("run /hooks"), r.all);
+  // Codex and the user add tables behind ours; hooks that are right must not move, or Codex asks again.
+  const behind = `${text}\n[hooks.state.x]\ntrusted = true\n`;
+  h.write("real/config.toml", behind);
+  cli(a, ["install", "--codex"], h.env);
+  check("hooks that are right stay where they are", h.read(".codex/config.toml") === behind, h.read(".codex/config.toml"));
+  h.write("real/config.toml", text);
   r = cli(b, ["install", "--codex"], h.env);
   const moved = h.read(".codex/config.toml");
   check("an update keeps the hook definitions byte for byte", moved.slice(moved.indexOf("[[hooks.SessionStart]]")) === text.slice(text.indexOf("[[hooks.SessionStart]]"))
