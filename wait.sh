@@ -85,8 +85,10 @@ FIFO="$K.$$.fifo"; OWED=-                                       # OWED: noted as
 # hit it, and the process would spin for ever. So it leaves a note and wakes the read, and the loop ends the script. The traps are
 # single words, because the parser must not be interrupted either.
 note() { END=1; echo >&3; } 2>/dev/null
-gone() { trap "" TERM INT HUP; rm -f "$FIFO"; get "$K.told"; [ "$G" = "$OWED" ] && clear "$K.told"; }
-END=""; trap note TERM INT HUP; trap gone EXIT
+# It still crashes now and then. With a trap for EXIT bash would also catch SIGSEGV and SIGTRAP, return to the same instruction and spin
+# at 100 % for ever. Without one such a process just dies.
+leave() { trap "" TERM INT HUP; rm -f "$FIFO"; get "$K.told"; [ "$G" = "$OWED" ] && clear "$K.told"; exit "$1"; }
+END=""; trap note TERM INT HUP
 mkfifo "$FIFO" 2>/dev/null || [ -p "$FIFO" ] && exec 3<>"$FIFO"   # the server writes a line into it at every change
 [ "$MODE" = plain ] || put "$K.waiter" "$$"
 
@@ -102,31 +104,31 @@ due() { # is there a message to announce?
 }
 SEEN=$SECONDS; AG=""; AT=$SECONDS
 while :; do
-  [ -n "$END" ] && exit 0
-  alive "$H" || { [ "$MODE" = plain ] && exit 1; exit 0; }
-  mine || exit 0
-  [ "$MODE" = hook ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; exit 0; }   # before Claude Code ends it
+  [ -n "$END" ] && leave 0
+  alive "$H" || { [ "$MODE" = plain ] && leave 1; leave 0; }
+  mine || leave 0
+  [ "$MODE" = hook ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; leave 0; }   # before Claude Code ends it
   if due; then
     [ "$MODE" = plain ] && { OWED=$BID; tell "$BID"; }          # at once: the waiter of this session must stay silent
     WAS=$TOLD; sleep 1                                         # collects a burst; a check, a hook or Esc can come first
-    [ -n "$END" ] && exit 0
+    [ -n "$END" ] && leave 0
     if due; then
       [ "$TOLD" = "$WAS" ] || continue                         # somebody else tells the agent right now, maybe this message too
-      tell "$BID" || [ "$MODE" = plain ] || exit 0             # full disk: better silent than a turn after every turn
+      tell "$BID" || [ "$MODE" = plain ] || leave 0            # full disk: better silent than a turn after every turn
       M="New CCT mail, not an error: message #$WID arrived ($LABEL). Read it with the tool $TOOL."
-      [ "$MODE" = hook ] && { printf '%s\n' "$M" >&2; exit 2; }
-      say "$M"; OWED=-; [ "$MODE" = plain ] && exit 0
+      [ "$MODE" = hook ] && { printf '%s\n' "$M" >&2; leave 2; }
+      say "$M"; OWED=-; [ "$MODE" = plain ] && leave 0
     fi
     OWED=-
   fi
   if [ $((SECONDS - SEEN)) -ge "$GRACE" ]; then
     [ "$MODE" = plain ] || rm -f "$K.waiter"
-    [ "$MODE" = hook ] && exit 0
-    say "CCT: the CCT server of this session is gone. Messages arrive again after it is reconnected."; exit 1
+    [ "$MODE" = hook ] && leave 0
+    say "CCT: the CCT server of this session is gone. Messages arrive again after it is reconnected."; leave 1
   fi
   T=$TICK
   if [ -n "$MAX" ]; then
-    [ "$SECONDS" -ge "$MAX" ] && { say "CCT: no message within $MAX s."; exit 3; }
+    [ "$SECONDS" -ge "$MAX" ] && { say "CCT: no message within $MAX s."; leave 3; }
     [ $((MAX - SECONDS)) -lt "$T" ] && T=$((MAX - SECONDS))
   fi
   if [ -p "$FIFO" ]; then IFS= read -r -t "$T" -u 3 _; else sleep 1; fi   # no fifo, for example in a sandbox: look every second
