@@ -92,11 +92,28 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const sent = new Map<number, { to: Member[]; kind: "dm" | "pool"; next: boolean; stored: boolean }>();
   const fed = new Map<Member, Set<number>>();   // What the extension of os has written into conversations.
   let conversations = 0;                        // of os, in which a message stood twice or a text was changed
-  let numbers = 0, refused = 0, unknown = 0, unmarkedRepeats = 0, repeats = 0, identity = 0, late = 0, activities = 0, brokerBack = -Infinity;
+  let numbers = 0, refused = 0, unknown = 0, unmarkedRepeats = 0, repeats = 0, identity = 0, late = 0, activities = 0, aside = 0, brokerBack = -Infinity;
   const trail: string[] = [];   // Goes into <root>/trace when a rule is broken.
   const kind = { dm: 0, pool: 0 }, swallowedOnly = new Set<string>();
 
   // ---- What a recipient saw ----
+  /**
+   * With more than 50 unread pool messages, after a long absence, a check names the older ones instead of showing them. They count as
+   * read, so the agent reads them now, page by page, as the answer tells it to.
+   */
+  async function setAside(to: Real, text: string): Promise<void> {
+    for (const [, first, last, pool] of text.matchAll(/^Not shown: \d+ older broadcasts .*?, #(\d+) to #(\d+)\..*? pool="([^"]+)"/gm)) {
+      for (let before = Number(last) + 1; before > Number(first);) {
+        const page = await to.agent.tool("cct", { action: "history", pool, before });
+        const ids = [...page.matchAll(/^#(\d+) /gm)].map((match) => Number(match[1]));
+        if (!ids.length) break;
+        for (const n of tokens(page)) { if (!to.seen.has(n)) aside++; to.seen.add(n); }
+        before = Math.min(...ids);
+      }
+    }
+  }
+  const namesOlder = (text: string) => /^Not shown: /m.test(text);
+
   /** `marks`: false for a peer without a server; the broker does not mark repeats, the server does. */
   function display(to: Member, answer: { tokens: number[]; markedRepeat: number[] }, marks = true): void {
     for (const n of answer.tokens) {
@@ -143,12 +160,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
     if (fate === "accept" && allowed("swallow") && random() < 0.1 && mayFail(to)) fate = "swallow";
     to.agent.faultDelay = random() * SETTLE / 2;
     const answer = await surface.check(to.agent, fate).catch(() => null);
-    if (fate === "swallow" && answer?.tokens.length && leaving(answer.tokens)) fate = "accept";
+    if (fate === "swallow" && answer?.tokens.length && (leaving(answer.tokens) || namesOlder(answer.text))) fate = "accept";
     trail.push(`${to.name} ${fate} ${answer?.tokens} marked ${answer?.markedRepeat}`);
     if (!answer) return true;
     if (fate === "swallow" && answer.tokens.length) count("swallow");
     display(to, answer);
-    if (fate === "accept") for (const n of answer.tokens) to.seen.add(n);
+    if (fate === "accept") { for (const n of answer.tokens) to.seen.add(n); await setAside(to, answer.text); }
     if ((fate === "accept" || fate === "swallow") && answer.tokens.length) to.pending.push({ tokens: answer.tokens, at: performance.now(), swallowed: fate === "swallow" });
     return true;
   }
@@ -163,7 +180,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
 
   // ---- Urgency "next" ----
   /** Messages with urgency "next" that are stored, but that no answer to this agent and no conversation of it held yet. */
-  const due = (to: Member) => [...sent].filter(([n, record]) => record.next && record.stored && record.to.includes(to) && !to.shown.has(n) && !fed.get(to)?.has(n)).map(([n]) => n);
+  const due = (to: Member) => [...sent].filter(([n, record]) => record.next && record.stored && record.to.includes(to) && !to.shown.has(n) && !to.seen.has(n) && !fed.get(to)?.has(n)).map(([n]) => n);
   /** Other mail would tell the agent of a "next" message by chance. So it reads first, and then nothing but such a message waits. */
   async function alone(to: Real): Promise<void> {
     await check(to, "accept");
@@ -171,7 +188,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
   }
   /** The agent is active once. What waits for it with urgency "next" it has read afterwards, or a rule is broken. */
   async function activity(to: Real): Promise<void> {
-    const waiting = due(to), open = () => waiting.filter((n) => !to.shown.has(n) && !fed.get(to)?.has(n));
+    const waiting = due(to), open = () => waiting.filter((n) => !to.shown.has(n) && !to.seen.has(n) && !fed.get(to)?.has(n));
     // The server may still be on its way to the message, for example just after the broker came back.
     const end = performance.now() + 10_000, inTime = () => open().length > 0 && performance.now() < end;
     if (to.os) {
@@ -183,6 +200,15 @@ async function run(seed: number, ops: number): Promise<boolean> {
         overhear();
         if (inTime()) await pause(100);
       } while (inTime());
+      // Old pool messages that were set aside reach no conversation by themselves: only a check names them.
+      const left = open().length;
+      if (left) {
+        const answer = await surface.check(to.agent);
+        display(to, answer);
+        for (const n of answer.tokens) to.seen.add(n);
+        await setAside(to, answer.text);
+        if (!namesOlder(answer.text)) { late += left; trail.push(`${to.name} late, only a check had ${left}`); }
+      }
     } else {
       const session = (to.claude ?? to.codex ?? to.grok)!, how = to.grok ? pick(["tool", "stop"]) : pick(["prompt", "tool"]);
       let told: string | undefined;
@@ -199,6 +225,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
         trail.push(`${to.name} told at ${how}, reads ${answer.tokens}`);
         display(to, answer);
         for (const n of answer.tokens) to.seen.add(n);
+        await setAside(to, answer.text);
         if (answer.tokens.length) to.pending.push({ tokens: answer.tokens, at: performance.now(), swallowed: false });
         if (!answer.tokens.length || !open().length) break;
       }
@@ -304,7 +331,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
   // Every program once more: what is left, then one message with urgency "next" that nothing else announces.
   if (modern && allowed("activity")) for (const real of reals) { await activity(real); await alone(real); await activity(real); }
   for (let i = 0; i < 3; i++) {
-    for (const real of reals) { const answer = await surface.check(real.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); }
+    for (const real of reals) { const answer = await surface.check(real.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); await setAside(real, answer.text); }
     for (const peer of passives) await passiveRead(peer);
   }
   overhear();
@@ -326,7 +353,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
   await box.close({ keep: broken.length > 0 }).catch((error) => { left = (error as Error).message; });
   console.log(JSON.stringify({
     next: [...sent.values()].filter((record) => record.next && record.stored).length, activities, late,
-    seed, ops, accepted, deliveries, lost, lostKind: kind, swallowedHistoryOnly: swallowedOnly.size, repeats, unmarkedRepeats, misdelivered, refused, unknown,
+    seed, ops, accepted, deliveries, lost, lostKind: kind, swallowedHistoryOnly: swallowedOnly.size, aside, repeats, unmarkedRepeats, misdelivered, refused, unknown,
     identity, most, fed: [...fed.values()].reduce((sum, { size }) => sum + size, 0), conversations, counts, seconds: Number(((performance.now() - began) / 1000).toFixed(1)), broken: left ? [...broken, left] : broken,
   }));
   if (broken.length || left) console.error(`FAIL loss seed ${seed}: ${[...broken, left].filter(Boolean).join(", ")}`);
