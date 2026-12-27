@@ -5,9 +5,9 @@ import type { Peer, PeerEntry, PeerRef, RegisterResponse } from "../shared/types
 import { PROTOCOL, VERSION } from "../shared/version.ts";
 import { Refused, all, get, iso, run, tx } from "./db.ts";
 import { type Body, type Call, optional, required, sameSecret } from "./http.ts";
-import { log } from "./log.ts";
+import { log, logError } from "./log.ts";
 import { endMembership, restoreMemberships } from "./pools.ts";
-import { canReturn, dropConnection, isOnline, signOfLife, stateOf, waker } from "./presence.ts";
+import { type Lease, canReturn, dropConnection, isOnline, signOfLife, stateOf, waker } from "./presence.ts";
 
 /** `status` is only stored for a broker of 0.2.10 after a rollback. Nothing here reads it to find out who is online. */
 export type PeerRow = Peer & { died_at: string | null; client_version: string | null };
@@ -128,8 +128,9 @@ function revive(peer: PeerRow): void {
 }
 
 /** Any sign of life with the right secret brings a peer back, with the memberships that ended together with it. */
-export function comeBack(peer: PeerRow, pid: number, pidStart: string, version: string | null) {
-  revive(peer);
+export function comeBack(peer: PeerRow, pid: number, pidStart: string, version: string | null): Lease {
+  // On a full disk the peer is online all the same, and its next sign of life tries this again.
+  try { revive(peer); } catch (error) { logError(error, "revive"); }
   return signOfLife(peer.id, pid, pidStart, version);
 }
 

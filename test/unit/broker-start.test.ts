@@ -21,7 +21,7 @@ const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
 interface Program { pid: number; out(): string; exit: Promise<number | string>; kill(signal: NodeJS.Signals): Promise<number | string> }
 function start(env: Record<string, string> = {}): Program {
   const { CCT_BROKER, CCT_HOST, ...rest } = box.env;
-  const child = spawn(process.execPath, program(REPO, "broker"), { env: { ...rest, CCT_DIR: dir, ...env }, cwd: box.root, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, program(REPO, "broker"), { env: { ...rest, CCT_DIR: dir, NODE_OPTIONS: `${rest.NODE_OPTIONS} --disable-warning=ExperimentalWarning`, ...env }, cwd: box.root, stdio: ["ignore", "pipe", "pipe"] });
   box.record(child.pid!);
   let text = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => { text += data; });
