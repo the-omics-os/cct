@@ -119,6 +119,10 @@ test("after a 401 the client reads the tokens again and keeps the one that works
   assert.equal((await broker.get("/health")).ok, true);
   assert.equal((await broker.get("/health")).ok, true);
   assert.deepEqual(seen.map(token), ["leftover", LOCAL, LOCAL]);
+  rmSync(join(dir, "broker.json"));
+  await broker.get("/health");
+  assert.equal(token(seen.at(-1)!), "", "the local token is not kept after the broker is gone");
+  localBroker();
 
   write("config.json", { token: "new", lan_token: "lan" });
   accept("new");
@@ -191,6 +195,17 @@ test("a reused connection that breaks is replaced once, a new one is not", async
   seen = [];
   const error = await unreachable(client().get("/health"));
   assert.deepEqual([seen.length, error.written, error.refused], [1, true, false]);
+});
+
+test("the repeat does not try the other idle connections", async () => {
+  const broker = client();
+  await Promise.all([broker.get("/health"), broker.get("/health")]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const idle = new Set(seen.map((r) => r.socket));
+  assert.equal(idle.size, 2);
+  handle = (request, res) => { if (idle.has(request.socket)) request.socket.destroy(); else answer(res, good); };
+  assert.equal((await broker.get("/health")).ok, true);
+  assert.equal(seen.length, 4);
 });
 
 test("a broken repeat is not repeated again", async () => {
