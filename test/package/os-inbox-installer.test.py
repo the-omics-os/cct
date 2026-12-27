@@ -43,14 +43,14 @@ env = {"PATH": os.environ["PATH"], "HOME": str(HOME_DIR),
 
 def run_cli(action):
     result = subprocess.run([NODE, "--import", str(REPO / "node_modules/tsx/dist/loader.mjs"),
-                             str(REPO / "cli.ts"), action, "--os"],
+                             str(REPO / "cli.ts"), action, "--os",
+                             *(["--dev"] if action == "install" else [])],
                             cwd=WORK, env=env, capture_output=True, text=True, timeout=25)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def config_and_backups():
-    return {path: path.read_bytes() for path in [settings_path, mcp_path,
-            settings_path.with_suffix(".json.bak"), mcp_path.with_suffix(".json.bak")]}
+    return {path: path.read_bytes() for path in [settings_path, mcp_path, *AGENT.glob("*.cct-*.bak")]}
 
 
 try:
@@ -59,10 +59,9 @@ try:
     installed_mcp = json.loads(mcp_path.read_text())
     assert installed_settings == {**settings, "extensions": [canonical, *unrelated]}
     installed_cct = installed_mcp["mcpServers"]["cct"]
-    resolved_tsx = subprocess.check_output([NODE, "--input-type=module", "-e",
-        "import {createRequire} from 'node:module'; console.log(createRequire(" + json.dumps((REPO / "cli.ts").as_uri()) + ").resolve('tsx/cli'));"], text=True).strip()
-    assert installed_cct == {**cct, "command": str(Path(NODE).resolve()),
-        "args": [resolved_tsx, str(REPO / "server.ts")], "lifecycle": "keep-alive",
+    assert installed_cct["args"][-1] == str(REPO / "server.ts") and installed_cct["args"][0] == "--import"
+    assert Path(installed_cct["command"]).resolve() == Path(NODE).resolve()
+    assert installed_cct == {**cct, "command": installed_cct["command"], "args": installed_cct["args"], "lifecycle": "keep-alive",
         "directTools": True, "toolPrefix": "none", "env": {**cct["env"],
         "CCT_RUNTIME": "os", "CCT_TOOL_SURFACE": "compact", "CCT_OS_INBOX_BODY": "1"}}
     assert installed_mcp == {**mcp, "mcpServers": {**mcp["mcpServers"], "cct": installed_cct}}

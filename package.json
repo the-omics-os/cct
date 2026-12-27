@@ -16,20 +16,26 @@
   ],
   "type": "module",
   "bin": {
-    "cct": "bin/cct.mjs"
+    "cct": "bin/cct"
   },
   "files": [
     "bin/",
     "broker.ts",
     "server.ts",
     "cli.ts",
+    "dist/",
+    "ops/",
+    "broker/",
+    "session/",
+    "runtimes/",
     "opencode-plugin.ts",
     "os-extension.ts",
     "os-mcp-extension.ts",
+    "wait.sh",
+    "hook-common.sh",
     "hook.sh",
     "hook-codex.sh",
     "hook-grok.sh",
-    "monitor-grok.sh",
     "statusline-grok.sh",
     "prompt-codex.sh",
     "session-start-codex.sh",
@@ -45,15 +51,16 @@
     "@modelcontextprotocol/sdk": "1.30.1",
     "tsx": "4.23.15"
   },
-  "peerDependencies": {
-    "typescript": "^5"
-  },
   "devDependencies": {
     "@earendil-works/pi-tui": "1.0.0",
     "@opencode-ai/plugin": "~1.18.17",
-    "@types/node": "^22"
+    "@types/node": "^22",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9"
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
     "start": "tsx broker.ts",
     "typecheck": "tsc --noEmit",
     "test": "node test/run.mjs fast",

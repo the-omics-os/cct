@@ -1,0 +1,15 @@
+#!/bin/sh
+f=$0
+n=0
+while [ -h "$f" ] && [ "$n" -lt 16 ]; do
+  d=$(CDPATH= cd -- "$(dirname -- "$f")" && pwd -P)
+  f=$(readlink "$f")
+  case $f in /*) ;; *) f=$d/$f ;; esac
+  n=$((n + 1))
+done
+root=$(CDPATH= cd -- "$(dirname -- "$f")/.." && pwd -P)
+if [ "${1-}" = wait ]; then
+  shift
+  exec /bin/bash "$root/wait.sh" "$@"
+fi
+exec node "$root/bin/cct.mjs" "$@"

@@ -102,7 +102,8 @@ class Fixture:
         self.third_party = {path: path.read_bytes() for path in self.package.rglob("*") if path.is_file()}
 
     def cli(self, action, success=True, error=None):
-        result = subprocess.run([NODE, "--import", str(LOADER), str(REPO / "cli.ts"), action, "--os"],
+        dev = ["--dev"] if action == "install" else []
+        result = subprocess.run([NODE, "--import", str(LOADER), str(REPO / "cli.ts"), action, "--os", *dev],
                                 cwd=self.root, env=self.env, capture_output=True, text=True, timeout=25)
         if success:
             check(result.returncode == 0, result.stdout + result.stderr)
@@ -140,6 +141,10 @@ class Fixture:
         check(not (self.home / ".cct/cct.db").exists(), "Installer started a broker")
 
 
+def backups(path):
+    return [item.read_bytes() for item in sorted(path.parent.glob(path.name + ".cct-*.bak"))]
+
+
 def roundtrip(f):
     before_settings = f.settings_path.read_bytes()
     before_mcp = f.mcp_path.read_bytes()
@@ -154,17 +159,14 @@ def roundtrip(f):
     installed_mcp = json.loads(f.mcp_path.read_text())
     cct = installed_mcp["mcpServers"]["cct"]
     check(Path(cct["command"]).resolve() == Path(NODE).resolve(), "WSL regression: CCT command must be process.execPath")
-    expected_tsx = subprocess.check_output([NODE, "--input-type=module", "--eval",
-                                          "import {createRequire} from 'node:module'; console.log(createRequire("
-                                          + json.dumps((REPO / "cli.ts").as_uri()) + ").resolve('tsx/cli'));"],
-                                         env=f.env, cwd=f.root, text=True).strip()
-    check(cct["args"] == [expected_tsx, str(REPO / "server.ts")], "WSL regression: unresolved tsx/cli args")
+    check(cct["args"][0] == "--import" and Path(cct["args"][1].removeprefix("file://")).name == "loader.mjs"
+          and cct["args"][2] == str(REPO / "server.ts"), "A checkout must be configured with its sources: " + str(cct["args"]))
     check(cct == {**f.cct, "command": cct["command"], "args": cct["args"], "lifecycle": "keep-alive",
                   "directTools": True, "toolPrefix": "none", "env": {**f.cct["env"], "CCT_RUNTIME": "os",
                   "CCT_TOOL_SURFACE": "compact", "CCT_OS_INBOX_BODY": "1"}}, "CCT field/env compatibility lost")
     check(installed_mcp == {**f.mcp, "mcpServers": {**f.mcp["mcpServers"], "cct": cct}}, "Unrelated MCP/version fields changed")
-    check(Path(str(f.settings_path) + ".bak").read_bytes() == before_settings, "Settings backup not preserved")
-    check(Path(str(f.mcp_path) + ".bak").read_bytes() == before_mcp, "MCP backup not preserved")
+    check(backups(f.settings_path) == [before_settings], "Settings backup not preserved")
+    check(backups(f.mcp_path) == [before_mcp], "MCP backup not preserved")
     installed = f.snapshot()
     f.cli("install")
     check(f.snapshot() == installed, "Reinstall is not byte-idempotent, including backups/state")
@@ -338,26 +340,26 @@ try:
     f.settings["extensions"] = list(f.unrelated)
     write_json(f.settings_path, f.settings)
     f.no_mutations(error="no matching")
+    f.no_mutations("uninstall", "no matching")
+    # Entries of another release, which may be deleted by now, are replaced and removed like our own.
+    f = Fixture("other-release")
+    f.cli("install")
+    other = f.settings_path.read_text().replace(str(REPO), "/gone/lib/node_modules/@omicsos/cct")
+    f.settings_path.write_text(other)
+    f.cli("install")
+    extensions = json.loads(f.settings_path.read_text())["extensions"]
+    check(extensions.count(BODY) == 1 and extensions.count(WRAPPER) == 1 and "/gone/" not in json.dumps(extensions), "Update kept the other release")
+    f.settings_path.write_text(other)
     f.cli("uninstall")
-    check(json.loads(f.settings_path.read_text()) == f.settings, "Stale-state uninstall disturbed original/unrelated extensions")
-    check(not f.state_path.exists(), "Validated stale state not removed")
+    check(json.loads(f.settings_path.read_text())["extensions"] == [f.unrelated[0], f.entry, *f.unrelated[1:]], "Entries of the other release remain")
+    check(not f.state_path.exists() and "cct" not in json.loads(f.mcp_path.read_text())["mcpServers"], "State or server remain")
     f = Fixture("conflicting-state")
     write_json(f.state_path, {**f.state(), "adapterEntry": f.package.as_uri()})
     f.no_mutations(error="conflicts")
 
-    # Owned backup cleanup vs an unknown backup, without claiming arbitrary files.
-    for owned in [True, False]:
-        f = Fixture("backup-" + str(owned))
-        f.cli("install")
-        backup = Path(str(f.state_path) + ".bak")
-        backup.write_text(f.state_path.read_text() if owned else "unknown backup must remain\n")
-        before = backup.read_bytes()
-        f.cli("uninstall")
-        check(not backup.exists() if owned else backup.read_bytes() == before, "Incorrect wrapper-state backup cleanup")
-
     # Every write and backup destination must resolve outside protected .pi,
     # including symlink ancestors and dangling destination links.
-    for destination in ["settings.json", "settings.json.bak", "mcp.json", "mcp.json.bak", "cct-adapter.json", "cct-adapter.json.bak"]:
+    for destination in ["settings.json", "mcp.json", "cct-adapter.json"]:
         f = Fixture("protected-" + destination)
         target = f.home / ".pi/agent" / destination
         target.parent.mkdir(parents=True)

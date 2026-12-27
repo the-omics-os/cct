@@ -33,7 +33,7 @@ env = {"PATH": os.environ["PATH"], "HOME": str(HOME_DIR),
 
 def install():
     result = subprocess.run([NODE, "--import", str(REPO / "node_modules/tsx/dist/loader.mjs"),
-                             str(REPO / "cli.ts"), "install", "--os"],
+                             str(REPO / "cli.ts"), "install", "--os", "--dev"],
                             env=env, cwd=WORK, capture_output=True, text=True, timeout=25)
     assert result.returncode == 0, result.stderr
 
@@ -50,8 +50,7 @@ try:
     assert first_mcp["settings"] == mcp["settings"]
     assert first_settings["extensions"] == [str(REPO / "os-extension.ts"), *settings["extensions"]]
     assert first_settings["unrelated"] is True
-    saved = {path: path.read_bytes() for path in [settings_path, mcp_path, settings_path.with_suffix(".json.bak"),
-                                                mcp_path.with_suffix(".json.bak")]}
+    saved = {path: path.read_bytes() for path in [settings_path, mcp_path, *AGENT.glob("*.cct-*.bak")]}
     install()
     assert all(path.read_bytes() == value for path, value in saved.items())
     # Reinstall an older adapter-first layout with duplicate canonical references.

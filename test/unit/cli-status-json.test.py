@@ -40,14 +40,14 @@ try:
     before = status()
     assert before["schema"] == 1 and before["version"] == version
     assert Path(before["package_dir"]) == REPO
-    assert before["broker"] == {"url": "http://127.0.0.1:1", "mode": "local", "running": False,
-                                "peers": None, "pools": None}, before["broker"]
+    assert before["broker"] == {"url": "http://127.0.0.1:1", "mode": "local", "running": False, "peers": None,
+                                "pools": None, "version": None, "protocol": None, "sessions_old": None}, before["broker"]
     assert before["os"]["settings_path"] == str(settings_path)
     assert before["os"]["mcp_path"] == str(mcp_path)
     assert not before["os"]["connected"] and not before["os"]["stale"]
     assert before["os"]["errors"] == []
 
-    cli("install", "--os")
+    cli("install", "--os", "--dev")
     after = status()["os"]
     assert after["extension"] and after["mcp_server"] and after["mcp_command_ok"] and after["mcp_env_ok"], after
     assert after["connected"] and not after["stale"] and not after["wrapper"], after
