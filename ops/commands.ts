@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrokerClient, BrokerUnreachable } from "../shared/client.ts";
-import { results } from "../shared/message-text.ts";
+import { age, contextText, messageText, results } from "../shared/message-text.ts";
 import { resolveOsAgentDir, isOwnedOsExtension, osAdapterConfigPath } from "../shared/os-adapter-config.ts";
 import { PKG_ROOT } from "../shared/paths.ts";
 import type { Answer, HealthResponse, PeerInfo, PoolEntry, PeerEntry } from "../shared/types.ts";
@@ -31,7 +31,7 @@ export async function broker(): Promise<HealthResponse & { old: boolean }> {
 }
 
 /** A difference in versions is never fatal; it is only said. */
-function versionLine(health: HealthResponse): string | undefined {
+export function versionLine(health: HealthResponse): string | undefined {
   const theirs = health.version ?? "0.2.x";
   if (health.version === VERSION) return;
   const older = !health.version || health.version.localeCompare(VERSION, undefined, { numeric: true }) < 0;
@@ -48,16 +48,20 @@ function table(columns: [string, number][], rows: string[][]): void {
   console.log([header, "-".repeat(header.length), ...rows.map(line)].join("\n"));
 }
 
-interface Peer { id: string; name: string; cwd: string; branch: string | null; summary: string; pools: string[]; roles: string[] }
+interface Peer {
+  id: string; name: string; cwd: string; branch: string | null; summary: string; pools: string[]; roles: string[];
+  /** " offline 3h"; a broker of 0.2.x lists online agents only. */
+  away: string;
+}
 
 async function peerList(old: boolean): Promise<Peer[]> {
   if (old) {
     return data(await client.postOld("/list-peers", {})).map((p: PeerInfo) => ({
-      ...p, branch: p.git_branch, pools: p.pools.map((pool) => pool.pool_name), roles: p.pools.map((pool) => `${pool.pool_name}(${pool.role})`),
+      ...p, branch: p.git_branch, pools: p.pools.map((pool) => pool.pool_name), roles: p.pools.map((pool) => `${pool.pool_name}(${pool.role})`), away: "",
     }));
   }
   const { peers } = data(await client.post("/peer/list", CLI));
-  return peers.map((p: PeerEntry) => ({ ...p, branch: p.git_branch, roles: p.pools }));
+  return peers.map((p: PeerEntry) => ({ ...p, branch: p.git_branch, roles: p.pools, away: p.state === "offline" ? ` offline ${age(p.last_seen)}` : "" }));
 }
 
 interface Pool { name: string; purpose: string; members: { name: string; role: string }[]; status: string }
@@ -84,7 +88,7 @@ function jsonQuiet(path: string): { value?: any; error?: string } {
 }
 
 /** The os connection, read only. Entries of another CCT installation are stale: `cct install --os` must run again. */
-function osStatus() {
+export function osStatus() {
   const settingsPath = join(resolveOsAgentDir(), "settings.json");
   const mcpPath = join(adapterDir(), "mcp.json");
   const statePath = osAdapterConfigPath();
@@ -164,7 +168,7 @@ export async function status(args: readonly string[]): Promise<void> {
   if (mismatch) console.log(mismatch);
   if (peers.length) {
     console.log("\nPeers:");
-    for (const p of peers) console.log(`  ${p.name} (${p.id}) — ${p.cwd} [${p.branch ?? "no branch"}] pools: ${p.pools.join(", ") || "none"}`);
+    for (const p of peers) console.log(`  ${p.name} (${p.id})${p.away} — ${p.cwd} [${p.branch ?? "no branch"}] pools: ${p.pools.join(", ") || "none"}`);
   }
   if (pools.length) {
     console.log("\nPools:");
@@ -177,7 +181,7 @@ export async function whoami(): Promise<void> {
   if (!identity) {
     throw new Fail(`No CCT identity found for this process.
 
-If you are in Codex, restart the session after running "cct install", or ask the agent to call the cct_whoami MCP tool.
+If you are in Codex, restart the session after running "cct install", or ask the agent to call "cct" with action "status".
 If you are in os, configure "cct install --os", restart os, and call "cct" with action "status" to register.
 Do not use CODEX_THREAD_ID as a CCT address; it is only the Codex session/thread ID.`);
   }
@@ -194,7 +198,7 @@ Do not use CODEX_THREAD_ID as a CCT address; it is only the Codex session/thread
     console.log(`  pools:     ${peer.roles.join(", ") || "(none)"}`);
   }
   console.log(`  source:    ${identity.source}`);
-  const thread = process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID ?? process.env.CCT_CODEX_SESSION_ID;
+  const thread = process.env.CODEX_THREAD_ID ?? process.env.CODEX_SESSION_ID;
   if (thread) console.log(`  codex_id:  ${thread} (not a CCT peer ID)`);
 }
 
@@ -202,7 +206,7 @@ export async function peers(): Promise<void> {
   const list = await peerList((await broker()).old);
   if (!list.length) return console.log("No active peers.");
   table([["Name", 20], ["ID", 10], ["CWD", 30], ["Branch", 15], ["Summary", 25], ["Pools", 0]],
-    list.map((p) => [p.name, p.id, p.cwd, p.branch ?? "-", p.summary || "-", p.pools.join(", ") || "-"]));
+    list.map((p) => [p.name, p.id, p.cwd, p.branch ?? "-", p.summary || "-", (p.pools.join(", ") || "-") + p.away]));
 }
 
 export async function pools(): Promise<void> {
@@ -266,24 +270,58 @@ export async function send(args: readonly string[]): Promise<void> {
   console.log(results.send(to, data(await client.send({ ...CLI, to, body }))));
 }
 
+/** For what a broker of 0.2.x cannot do. */
+async function needsNewBroker(): Promise<void> {
+  if ((await broker()).old) throw new Fail("Needs broker 0.3.0. Run: cct restart");
+}
+
 export async function broadcast(args: readonly string[]): Promise<void> {
-  const [pool, ...words] = args;
-  if (!pool || !words.length) throw new Fail("Usage: cct broadcast <pool-name> <message...>");
+  // Only before the message or at its end, so that its words are never taken for the option.
+  const at = [0, 1, args.length - 1].find((i) => args[i] === "--next"), next = at !== undefined;
+  const [pool, ...words] = args.filter((_, i) => i !== at);
+  if (!pool || !words.length) throw new Fail("Usage: cct broadcast <pool-name> <message...> [--next]");
   const body = words.join(" ");
+  if (next) await needsNewBroker();
   if ((await broker()).old) {
     const sent = data(await client.postOld("/message/send-cli", { pool_name: pool, body }));
     console.log(`Broadcast to "${pool}" (${sent.recipient_count} recipients).`);
     return;
   }
-  console.log(results.send(`@${pool}`, data(await client.send({ ...CLI, to: `@${pool}`, body, urgency: "now" }))));
+  console.log(results.send(`@${pool}`, data(await client.send({ ...CLI, to: `@${pool}`, body, urgency: next ? "next" : "now" }))));
 }
 
 export async function messages(args: readonly string[]): Promise<void> {
   const at = args.indexOf("--pool");
-  await broker();
+  const { old } = await broker();
   const history = data(await client.post("/message/history", { pool_name: at >= 0 ? args[at + 1] : undefined, limit: 50 }));
   if (!history.length) return console.log("No messages.");
-  for (const m of history) console.log(`${m.pool_name ? `[${m.pool_name}]` : "[DM]"} ${m.from_name || m.from_id}: ${m.body}  (${m.created_at})`);
+  // A broker of 0.2.x sends neither the recipient nor what the header of 0.3.0 needs.
+  for (const m of history) {
+    console.log(old ? `${m.pool_name ? `[${m.pool_name}]` : "[DM]"} ${m.from_name || m.from_id}: ${m.body}  (${m.created_at})` : messageText(m, CLI.peer_id));
+  }
+}
+
+export async function poolShow(args: readonly string[]): Promise<void> {
+  const [pool, ...rest] = args;
+  if (!pool || rest.length) throw new Fail("Usage: cct pool show <pool-name>");
+  await needsNewBroker();
+  console.log(contextText(data(await client.post("/pool/context", { ...CLI, pool_name: pool })), CLI.peer_id));
+}
+
+export async function poolClose(args: readonly string[]): Promise<void> {
+  const [pool, option, reason, ...rest] = args;
+  if (!pool || rest.length || (option !== undefined && (option !== "--reason" || reason === undefined))) {
+    throw new Fail('Usage: cct pool close <pool-name> [--reason "..."]');
+  }
+  await needsNewBroker();
+  console.log(results.close(pool, data(await client.post("/pool/close", { ...CLI, pool_name: pool, reason }))));
+}
+
+export async function poolRemove(args: readonly string[]): Promise<void> {
+  const [peer, pool, ...rest] = args;
+  if (!peer || !pool || rest.length) throw new Fail("Usage: cct pool remove <peer-name-or-id> <pool-name>");
+  await needsNewBroker();
+  console.log(results.remove(pool, data(await client.post("/pool/remove", { ...CLI, pool_name: pool, peer }))));
 }
 
 export async function services(): Promise<void> {

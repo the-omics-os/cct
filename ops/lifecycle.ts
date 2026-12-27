@@ -49,11 +49,11 @@ function listeners(port: number): number[] | null {
   return output === null ? null : [...new Set(output.split("\n").map(Number).filter(Boolean))];
 }
 
-function brokerFile(): { pid?: number; port?: number; host?: string } {
+export function brokerFile(): { pid?: number; port?: number; host?: string } {
   try { return JSON.parse(readFileSync(BROKER_INFO_PATH, "utf-8")); } catch { return {}; }
 }
 
-const isLoopback = (host: string) => /^(127\.|\[?::1\]?$|localhost$)/.test(host);
+export const isLoopback = (host: string) => /^(127\.|\[?::1\]?$|localhost$)/.test(host);
 
 function listensBeyondLoopback(port: number, pid: number): boolean {
   const output = lsof(["-a", "-p", String(pid), `-iTCP:${port}`, "-sTCP:LISTEN", "-Fn"]);

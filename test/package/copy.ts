@@ -12,7 +12,10 @@ export const LOADER = pathToFileURL(join(REPO, "node_modules/tsx/dist/loader.mjs
 
 export function packageCopy(to: string): string {
   mkdirSync(to, { recursive: true });
-  for (const name of ["package.json", "cli.ts", "server.ts", "broker.ts", "ops", "shared", "bin", "os-extension.ts", "os-mcp-extension.ts"]) {
+  for (const name of [
+    "package.json", "cli.ts", "server.ts", "broker.ts", "broker", "session", "runtimes", "ops", "shared", "bin", "os-extension.ts", "os-mcp-extension.ts",
+    "hook.sh", "hook-common.sh", "hook-codex.sh", "hook-grok.sh", "wait.sh", "statusline-grok.sh",
+  ]) {
     cpSync(join(REPO, name), join(to, name), { recursive: true });
   }
   symlinkSync(realpathSync(join(REPO, "node_modules")), join(to, "node_modules"));

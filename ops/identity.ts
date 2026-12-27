@@ -1,7 +1,8 @@
 // `cct whoami`: which peer the session around this command is, read from the files its server wrote.
 import { spawnSync } from "node:child_process";
-import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pidStart } from "../session/host.ts";
 import { PIDMAP_DIR } from "../shared/constants.ts";
 
 export type LocalIdentity = { peerId: string; peerName?: string; source: string };
@@ -17,14 +18,6 @@ function readPidmap(path: string): LocalIdentity | null {
 
 function ps(field: string, pid: number): string {
   return spawnSync("ps", ["-o", `${field}=`, "-p", String(pid)]).stdout?.toString().trim() ?? "";
-}
-
-function pidStart(pid: number): string {
-  try {
-    const fields = readFileSync(`/proc/${pid}/stat`, "utf-8").split(" ");
-    if (fields[21]) return fields[21];
-  } catch {}
-  return ps("lstart", pid).replace(/\s+/g, "_");
 }
 
 const parentPid = (pid: number): number | null => {
@@ -44,31 +37,12 @@ function* ancestors(from: number): Generator<number> {
 function byAncestry(): LocalIdentity | null {
   for (const pid of ancestors(process.ppid)) {
     const start = pidStart(pid);
-    if (!start) continue;
     // grok has its own pidmap name, to keep it apart from the glob of Claude's hook.
     for (const name of [`${pid}_${start}`, `grok_${pid}_${start}`]) {
       const identity = readPidmap(join(PIDMAP_DIR, name));
       if (identity) return identity;
     }
   }
-  return null;
-}
-
-function codexMarker(): LocalIdentity | null {
-  let codexPid = 0;
-  for (const pid of ancestors(process.ppid)) {
-    const command = ps("command", pid);
-    if (command.includes("/codex") || command.endsWith(" codex") || command.includes("@openai/codex")) { codexPid = pid; break; }
-  }
-  if (!codexPid) return null;
-  try {
-    for (const file of readdirSync(PIDMAP_DIR)) {
-      const pid = file.startsWith("codex_mcp_") ? parseInt(file.slice("codex_mcp_".length), 10) : 0;
-      if (!pid || ![...ancestors(pid)].includes(codexPid)) continue;
-      const identity = readPidmap(join(PIDMAP_DIR, file));
-      if (identity) return identity;
-    }
-  } catch {}
   return null;
 }
 
@@ -92,19 +66,10 @@ export function localIdentity(): LocalIdentity | null {
   }
   const os = osIdentity();
   if (os !== undefined) return os;
-  const codexSession = process.env.CCT_CODEX_SESSION_ID ?? process.env.CODEX_SESSION_ID ?? process.env.CODEX_THREAD_ID;
-  if (codexSession) {
-    const path = join(PIDMAP_DIR, `codex_${codexSession}`);
-    const identity = readPidmap(path);
+  // A Codex server names its file by the chat, which is what the shell of that chat knows.
+  for (const chat of [process.env.CODEX_SESSION_ID, process.env.CODEX_THREAD_ID]) {
+    const identity = chat && readPidmap(join(PIDMAP_DIR, `codex_${chat}`));
     if (identity) return identity;
-    const marker = codexMarker();
-    if (marker) {
-      try {
-        writeFileSync(path, `${marker.peerId}|${marker.peerName ?? ""}`, { mode: 0o600 });
-        chmodSync(path, 0o600);
-      } catch {}
-      return { ...marker, source: `${marker.source} -> ${path}` };
-    }
   }
   return byAncestry();
 }
