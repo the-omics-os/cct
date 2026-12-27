@@ -79,16 +79,19 @@ export class Agent {
 
   get root(): string { return packageRoot(this.repo); }
 
+  /** Starts the agent program without its server, if it does not run. */
+  async startHost(): Promise<void> {
+    if (this.options.host) this.host = this.options.host.host;
+    if (this.host?.alive) return;
+    this.host = await Host.start(this.box.root, this.runtime, { env: this.env, args: this.options.args, tty: this.options.tty, cwd: this.box.work, record: (pid) => this.box.record(pid) });
+    this.box.hosts.add(this.host);
+    this.slot = 0;
+    if (this.runtime === "os") this.osMarker();
+  }
   /** Starts the server, in the same host if that still runs: the same session comes back. */
   async start(): Promise<void> {
     if (this.alive) throw new Error(`agent ${this.key} runs already`);
-    if (this.options.host) this.host = this.options.host.host;
-    if (!this.host?.alive) {
-      this.host = await Host.start(this.box.root, this.runtime, { env: this.env, args: this.options.args, tty: this.options.tty, cwd: this.box.work, record: (pid) => this.box.record(pid) });
-      this.box.hosts.add(this.host);
-      this.slot = 0;
-    }
-    if (this.runtime === "os") this.osMarker();
+    await this.startHost();
     this.slot ||= this.host.slot((message) => this.onMessage(message));
     this.exited = new Promise((ok) => { this.onExit = ok; });
     this.host.say({ kind: "server", slot: this.slot, argv: [process.execPath, ...program(this.repo, "server")], env: this.env, cwd: this.box.work, log: join(this.box.root, `server-${this.key.replace(/[^\w.-]/g, "_")}.log`) });
@@ -165,6 +168,9 @@ export class Agent {
     if (given?.error) return { text: given.error.message, isError: true };
     return { text: (given?.result?.content ?? []).map((part: any) => part.text).join("\n"), isError: !!given?.result?.isError };
   }
+
+  /** The user presses Esc: every open call gets a cancel notice. */
+  cancelOpen(): void { for (const id of this.calls.keys()) this.notify("notifications/cancelled", { requestId: id, reason: "user" }); }
 
   /** Ends the server only. `claude-exit`: the signals that Claude Code sends when it leaves. */
   async stop(how: "EOF" | "SIGKILL" | "claude-exit" = "EOF"): Promise<void> {
@@ -265,9 +271,13 @@ export class Sandbox {
   /** The broker that startBroker() started still runs. */
   get brokerAlive(): boolean { return !!this.broker; }
 
-  async agent(key: string, o: AgentOptions = {}): Promise<Agent> {
+  /** An agent that does not run yet: start() it, or startHost() first. */
+  prepare(key: string, o: AgentOptions = {}): Agent {
     this.used = true;
-    const agent = new Agent(this, key, o, this.options.server ?? this.brokerRepo, this.options.runtime ?? "claude");
+    return new Agent(this, key, o, this.options.server ?? this.brokerRepo, this.options.runtime ?? "claude");
+  }
+  async agent(key: string, o: AgentOptions = {}): Promise<Agent> {
+    const agent = this.prepare(key, o);
     await agent.start();
     return agent;
   }
