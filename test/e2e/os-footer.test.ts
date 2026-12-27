@@ -10,7 +10,7 @@ import inboxExtension from "../../os-extension.ts";
 import { buildOsInboxSnapshot } from "../../shared/os-inbox.ts";
 import { displayText, identityView, PIDMAP_MAX_BYTES, renderFooter, unreadView } from "../../shared/os-footer.ts";
 import { formatUnreadFlag, parseUnreadFlag, UNREAD_FLAG_MAX_BYTES, UNREAD_FLAG_STALE_MS, type UnreadEntry } from "../../shared/unread-flag.ts";
-import type { PollMessage } from "../../shared/types.ts";
+import type { InboxMessage } from "../../shared/types.ts";
 
 // ---- Flag contract (writer and reader share shared/unread-flag.ts) ----------
 {
@@ -117,9 +117,9 @@ Date.now = () => now;
 const envKeys = ["CCT_DIR", "CCT_OS_AUTO_WAKE", "CCT_OS_AUTO_WAKE_REMOTE"] as const;
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 
-function dm(message_id = 1): PollMessage {
+function dm(message_id = 1): InboxMessage {
   return { message_id, body: `body-${message_id}`, from_id: "sender", from_name: "Sender", from_cwd: "/fixture", from_branch: "test",
-    from_summary: null, created_at: "2027-01-15T08:00:00.000Z", pool_id: null, pool_name: null, msg_type: "chat", seq: message_id };
+    created_at: "2027-01-15T08:00:00.000Z", pool_id: null, pool_name: null, msg_type: "chat", to_id: "peer-42", to_you: true, reply_to: null, urgency: "now" };
 }
 
 class Harness {
@@ -163,8 +163,9 @@ class Harness {
   }
   identity(raw: string) { writeFileSync(join(this.pidmaps, `os_${this.session}`), raw); }
   flag(raw: string) { writeFileSync(join(this.flags, `${this.peer}.unread`), raw); }
-  inbox(messages: PollMessage[] = [], localBroker = true) {
-    const snapshot = buildOsInboxSnapshot({ peerId: this.peer, sessionId: this.session, producer: this.producer }, localBroker, messages, new Set());
+  inbox(messages: InboxMessage[] = [], localBroker = true, notices = 0) {
+    const snapshot = buildOsInboxSnapshot({ peerId: this.peer, sessionId: this.session, producer: this.producer }, localBroker, messages, new Set(),
+      { direct: messages.length, pool: 0, notices });
     writeFileSync(join(this.flags, `${this.peer}.os-inbox`), JSON.stringify(snapshot));
   }
   event(name: string, data: any = {}) { assert.ok(this.hooks.has(name), `missing hook ${name}`); return this.hooks.get(name)!({ type: name, ...data }, this.ctx); }
@@ -270,7 +271,15 @@ run("usual scheduled state is omitted; the diagnostic keeps the full reason", (h
   assert.equal(h.sends, 1, "delivery behavior is unchanged");
   assert.equal(h.footer(), "CCT: os-demo | DM(1)", "scheduled is not shown in the footer");
   assert.ok(!h.statuses.some((s) => s.value?.includes("scheduled")));
-  assert.match(h.diagnostic(), /CCT direct inbox: 1 DM\(s\) scheduled/);
+  assert.match(h.diagnostic(), /CCT direct inbox: 1 message\(s\) scheduled/);
+});
+
+run("notices are not in the flag, so they are counted from the feed; no count from a stale feed", (h) => {
+  h.identity(`${h.peer}|os-demo|${h.producer}|start`); h.flag(`1|alpha:1|${now}`); h.inbox([], true, 2);
+  h.start(); h.tick();
+  assert.equal(h.footer(), "CCT: os-demo | @alpha(1) | notices(2)");
+  h.flag(`1|alpha:1|${now + 31_000}`); h.tick(31_000);
+  assert.equal(h.footer(), "CCT: os-demo | @alpha(1) | inbox stale");
 });
 
 run("auto-wake disabled is a short footer state; the verbose reason stays in the diagnostic", (h) => {
