@@ -21,6 +21,7 @@ export const notReachable = (url: string) =>
 export const candidates = (details: ErrorDetails | undefined): string =>
   (details?.candidates?.length ? `. Similar: ${listed(details.candidates.map(({ id, name }) => peerLabel(id, name)))}` : "");
 export const ended = (action: string) => `"${action}" ended with CCT 0.3.0. Nothing to do.`;
+export const HOLDS_OTHERS = "This background process may hold other chats, so CCT does not end it. Ask your user to close this chat.";
 export const mainAgentReads = (unread: number) => `Mail is read by the main agent; ${unread} unread. Tell it.`;
 
 // --- Status ---

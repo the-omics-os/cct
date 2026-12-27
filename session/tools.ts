@@ -4,9 +4,10 @@ import { BrokerUnreachable } from "../shared/client.ts";
 import { noStartReason } from "../shared/ensure-broker.ts";
 import { checkText, contextText, results } from "../shared/message-text.ts";
 import type { Answer, PoolEntry } from "../shared/types.ts";
+import { hasTerminal } from "./host.ts";
 import { Refused } from "./identity.ts";
 import type { Loop } from "./loop.ts";
-import { IGNORED, alsoOpen, candidates, ended, idChanged, mainAgentReads, notReachable, versionNotice, wakeLine } from "./texts.ts";
+import { HOLDS_OTHERS, IGNORED, alsoOpen, candidates, ended, idChanged, mainAgentReads, notReachable, versionNotice, wakeLine } from "./texts.ts";
 
 // --- Definitions ---
 
@@ -288,6 +289,9 @@ export class Tools {
 
   /** After the answer, so that the agent still gets it. */
   async terminate(reason: string): Promise<string> {
+    const { host, sharedHost } = this.loop.runtime;
+    // In a terminal it is the window of this agent. Without one it is a background process, and all its chats would end.
+    if (sharedHost && !hasTerminal(host.tty)) throw new ToolError(HOLDS_OTHERS);
     setTimeout(this.kill, 150);
     return results.terminate(reason);
   }
