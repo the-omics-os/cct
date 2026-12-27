@@ -189,7 +189,8 @@ export interface Request { requestId: string | number; signal: AbortSignal; _met
 export class Tools {
   /** The ID that the agent has seen in a result. */
   private seenId = "";
-  private lastPools: PoolEntry[] | undefined;
+  /** As the broker listed them last, and for which identity. */
+  private last: { id: string; pools: PoolEntry[] } | undefined;
   private readonly withSend: boolean;
 
   constructor(readonly loop: Loop, private readonly kill: () => void) {
@@ -265,7 +266,7 @@ export class Tools {
     let unreachable = "", health: Awaited<ReturnType<typeof client.get<"/health">>> | undefined;
     try {
       const [info, answer] = await Promise.all([loop.call("/pool/info", { scope: "mine" }), client.get("/health")]);
-      if (info.ok) this.lastPools = info.data.pools;
+      if (info.ok) this.last = { id: me.id, pools: info.data.pools };
       health = answer;
     } catch (error) {
       if (!(error instanceof BrokerUnreachable)) throw error;
@@ -274,15 +275,15 @@ export class Tools {
     const notice = health?.ok ? versionNotice(health.data) : undefined;
     const delivery = unreachable
       || (loop.polling ? `polling every 2 s, ${loop.polling.why || notice}` : `push${client.remote ? ` from ${client.url}` : ""}`);
-    const twin = loop.files.twin(me.id);
-    const text = results.status({ ...me, runtime: runtime.name }, this.lastPools ?? [], state.unread, [
+    const twin = loop.files.twin(me.id), pools = this.last?.id === me.id ? this.last.pools : undefined;
+    const text = results.status({ ...me, runtime: runtime.name }, pools ?? [], state.unread, [
       ...(twin ? [alsoOpen(twin)] : []),
       ...(notice && !loop.polling ? [notice] : []),
       `delivery: ${delivery}`,
       wakeLine(runtime.wakeText()),
     ]);
     if (!identity.modern) return text.replaceAll(" online, no messages.", " online.");
-    return this.lastPools || !state.pools ? text : text.replace("You are in no pool.", `You are in ${state.pools} pool(s).`);
+    return pools || !state.pools ? text : text.replace("You are in no pool.", `You are in ${state.pools} pool(s).`);
   }
 
   /** After the answer, so that the agent still gets it. */

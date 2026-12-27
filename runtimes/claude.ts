@@ -36,11 +36,13 @@ export function claude(host: HostProcess): Runtime {
   const { env } = process, cwd = process.cwd(), start = Date.now(), file = (kind: string) => join(SESSIONS_DIR, `${host.pid}.${kind}`);
   const off = never(host), hooks = claudeWakeInstalled(cwd);
   const waited = () => changedAt(file("waiter")) > host.startedAt;   // a waiter ran, so a turn has ended
-  let noted = false;
+  let noted = false, told: Chat | undefined;
 
   function chat(): Chat | null {
     const [id, source] = changedAt(file("session")) > host.startedAt ? read(file("session")).split("|") : [""];
-    if (id) return { id, cleared: source === "clear" };
+    if (id) told = { id, cleared: source === "clear" };
+    // The hook empties the file before it writes, and on a full disk it stays empty. The environment may name another session.
+    if (told) return told;
     // The environment names the session of the program start, which is another one after --continue.
     if (hooks && Date.now() - start < HOOK_MS) return null;
     return { id: env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "", cleared: false };

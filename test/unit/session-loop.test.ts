@@ -120,6 +120,25 @@ test("an answer with an unknown error makes the loop pause, not spin", async () 
   assert.ok(more >= 1 && more <= 4, `${more} requests in 0.6 s`);
 });
 
+test("a broker that takes requests and gives no answer: a tool call ends after 10 s, however long that has lasted", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const { broker, self, loop } = await start(new FakeBroker(), runtime(), false);
+  broker.faults.set("/register", async () => { await new Promise((resolve) => setTimeout(resolve, 10_000)); FakeBroker.unreachable()(); });
+  const running = loop.run();
+  const second = async () => { mock.timers.tick(1_000); await settle(); };
+  for (let i = 0; i < 120; i++) { if (i % 5 === 0) loop.look(); await second(); }
+  let error: any, seconds = 0;
+  void loop.call("/message/send", { to: "x", body: "y" }).catch((reason) => { error = reason; });
+  for (; !error && seconds < 60; seconds++) await second();
+  assert.ok(seconds <= 11, `${seconds} s`);
+  assert.deepEqual([error.name, error.written], ["BrokerUnreachable", false], "the message itself was not written");
+  broker.faults.clear();
+  for (let i = 0; i < 20; i++) await second();
+  assert.equal(self.id, "peer0001");
+  await self.stop();
+  await running;
+});
+
 test("too many waits: polls for 15 s, then waits again", async () => {
   const { broker, self, loop } = await start();
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });

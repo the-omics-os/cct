@@ -117,6 +117,17 @@ test("status: from memory without a broker, versions, polling, another process",
   self.loop.polling = null;
 });
 
+test("status without a broker never shows the pools of an earlier conversation", async () => {
+  const { broker, self, cct } = await start();
+  broker.faults.set("/pool/info", () => ({ ok: true, data: { pools: [{ id: "p1", name: "of-the-first", purpose: "", created_by: "", created_at: "", last_message_at: null, members: [], my_claims: [] }] } }));
+  assert.match(await cct("status"), /@of-the-first/);
+  self.adapter.now = { id: "two", cleared: false };
+  await self.loop.identity.follow();
+  broker.faults.set("*", FakeBroker.unreachable());
+  broker.faults.delete("/pool/info");
+  assert.match(await cct("status"), /^[^]*you: peer0002[^\n]*\nYou are in no pool\./);
+});
+
 test("a damaged config.json: no broker is started here, and the agent hears why", async () => {
   const { broker, call } = await start();
   const local = Object.create(broker, { remote: { value: false } });

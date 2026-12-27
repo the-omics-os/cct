@@ -211,6 +211,18 @@ test("Claude: after 3 s without the hook the environment counts, and without it 
   assert.deepEqual(adapter.chat(), { id: "", cleared: false });
 });
 
+test("Claude: a file that a full disk left empty does not lead back to the session of the start", () => {
+  process.env.CLAUDE_CODE_SESSION_ID = "start-id";
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const adapter = claude(claudeHost());
+  write(`${host}.session`, "resumed-id|resume");
+  assert.equal(adapter.chat()?.id, "resumed-id");
+  mock.timers.tick(3_001);
+  write(`${host}.session`, "");
+  assert.equal(adapter.chat()?.id, "resumed-id");
+  delete process.env.CLAUDE_CODE_SESSION_ID;
+});
+
 test("Claude: files of an earlier process with this PID do not count", () => {
   process.env.CLAUDE_CODE_SESSION_ID = "mine";
   mock.timers.enable({ apis: ["Date"], now: Date.now() });

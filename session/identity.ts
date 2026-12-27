@@ -40,6 +40,7 @@ export class Identity {
   private readonly cwd: string;
   private git: ReturnType<typeof gitInfo> | undefined;
   private readonly inTurn: Serial = serial();
+  private next: Promise<void> | undefined;
 
   /** `changed` runs after each change of `me` or of the chat, before anything else can use the new one. */
   constructor(private readonly client: BrokerClient, private readonly runtime: Runtime, private readonly changed: (before: Me | null) => void) {
@@ -50,8 +51,13 @@ export class Identity {
   get process(): { pid: number; pid_start: string } { return { pid: process.pid, pid_start: this.pidStart }; }
   get auth(): { peer_id: string; peer_secret: string } { return { peer_id: this.me!.id, peer_secret: this.me!.secret }; }
 
-  /** Does what the runtime says about the conversation. Rejects if the session has to register and cannot. */
-  follow(): Promise<void> { return this.inTurn(() => this.step()); }
+  /**
+   * Does what the runtime says about the conversation. Rejects if the session has to register and cannot. Whoever asks before the next
+   * step has begun shares it: with a broker that gives no answer the steps would pile up, and a tool call would wait for all of them.
+   */
+  follow(): Promise<void> {
+    return this.next ??= this.inTurn(() => { this.next = undefined; return this.step(); });
+  }
 
   /** The broker no longer knows `lost`: registers again with the same key, which leads back to the same identity. */
   again(lost: Me): Promise<void> {

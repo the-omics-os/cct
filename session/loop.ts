@@ -22,6 +22,14 @@ const BUSY_BROKER_MS = 15_000;
 const NOTHING: InboxState = { items: [], unread: { total: 0, by_pool: [] }, notices: 0, pools: 0, blockId: 0, wakeId: 0 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Ends when the job does, or after `ms`. */
+function within(ms: number, job: Promise<unknown>): Promise<unknown> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([job, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+}
+
+/** What went wrong before a call was made. Of the call itself nothing was written. */
+const before = (error: unknown) => (error instanceof BrokerUnreachable ? new BrokerUnreachable(error.message, { ...error, written: false }) : error);
 
 /** Does the broker say that it does not know the caller? An address without a match has the same code, but another text. */
 const isLost = (answer: Answer<unknown>): boolean => !answer.ok
@@ -73,18 +81,21 @@ export class Loop {
         : path === "/message/send" ? this.client.send(request, options) : this.client.post(path, request, options));
       if (this.away) this.nudge();
       if (repeated || !isLost(answer)) return answer;
-      await this.identity.again(me);
+      await this.identity.again(me).catch((error) => { throw before(error); });
     }
   }
 
   /** Registered, and for the conversation that runs now. A tool call can come before the program tells its session or before a broker runs. */
   async ready(): Promise<Me> {
-    for (const end = Date.now() + READY_MS; ;) {
-      let problem: unknown;
-      try { await this.identity.follow(); } catch (error) { problem = error; }
+    for (let end = Date.now() + READY_MS; ;) {
+      let problem: unknown = this.away;
+      await within(end - Date.now(), this.identity.follow().catch((error) => { problem = error; }));
       if (this.identity.me) return this.identity.me;
       if (this.stopped) throw new Error("the session ends");
-      if (Date.now() >= end && !this.identity.goWithoutChat()) throw problem ?? new Error("this session is not registered");
+      if (Date.now() >= end) {
+        if (!this.identity.goWithoutChat()) throw before(problem) ?? new Error("this session is not registered");
+        end += READY_MS;
+      }
       await sleep(100);
     }
   }
