@@ -1,6 +1,6 @@
 // start, kill, restart, lan-start, the automatic start and every command, against the real broker and the one of 0.2.10.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { alive, freePort, pidStart, until } from "../harness/env.ts";
@@ -64,7 +64,7 @@ try {
   // --- every command ---
   r = run("pool", "create", "demo", "--purpose", "ship it");
   check("pool create", r.code === 0 && r.out.includes("Created @demo."), r.all);
-  const one = run("pool", "invite", "ann", "demo"), two = run("pool", "invite", bob.id, "demo");
+  let one = run("pool", "invite", "ann", "demo"), two = run("pool", "invite", bob.id, "demo");
   check("pool invite by name and by ID", one.code === 0 && two.code === 0 && one.out.includes("Added to @demo: ann/"), one.all + two.all);
   r = run("pool", "invite", "nobody", "demo");
   check("an unknown peer fails", r.code === 1 && r.out.includes('Not found: "nobody".'), r.all);
@@ -76,6 +76,8 @@ try {
   check("broadcast starts idle members", r.code === 0 && r.out.includes("2 members. Idle members are started."), r.all);
   r = run("broadcast", "demo", "later", "--next");
   check("broadcast --next does not", r.code === 0 && r.out.includes("Idle members read it at their next turn."), r.all);
+  one = run("broadcast", "--next", "demo", "first"), two = run("broadcast", "demo", "--next", "second");
+  check("  wherever the option stands beside the message", [one, two].every((x) => x.code === 0 && x.out.includes("to @demo: 2 members. Idle members read it at their next turn.")), one.all + two.all);
   r = run("messages");
   check("messages shows headers and quoted bodies", r.code === 0 && /^#\d+ cli to \S+, \d+s ago\n> hello there$/m.test(r.out)
     && /^#\d+ cli to @demo, \d+s ago\n> later$/m.test(r.out), r.all);
@@ -83,18 +85,24 @@ try {
   check("messages of one pool", r.code === 0 && r.out.includes("> go now") && !r.out.includes("hello there"), r.all);
   r = run("pool", "show", "demo");
   check("pool show", r.code === 0 && r.out.startsWith('@demo. Purpose: "ship it"\nMembers (2): ') && r.out.includes("> later"), r.all);
+  await post("/unregister", { peer_id: bob.id, peer_secret: bob.secret, pid: process.pid, pid_start: pidStart() }, newClient());
   r = run("peers");
-  check("peers", r.code === 0 && r.out.includes(ann.id) && r.out.includes(bob.id), r.all);
+  check("peers", r.code === 0 && new RegExp(`^ann +${ann.id} .* demo$`, "m").test(r.out) && new RegExp(`^bob +${bob.id} .* demo offline \\d+s$`, "m").test(r.out), r.all);
   r = run("pools");
   check("pools", r.code === 0 && r.out.includes("demo") && r.out.includes("ann("), r.all);
   r = run("status");
-  check("status", r.code === 0 && r.out.includes(`ann (${ann.id})`) && r.out.includes("demo — ship it"), r.all);
+  check("status, which marks who is offline", r.code === 0 && r.out.includes(`ann (${ann.id}) — `) && new RegExp(`bob \\(${bob.id}\\) offline \\d+s — `).test(r.out)
+    && r.out.includes("demo — ship it"), r.all);
   const status = JSON.parse(run("status", "--json").out);
   check("status --json", status.broker.protocol === 2 && status.broker.sessions_old === 0 && status.broker.running, JSON.stringify(status.broker));
   r = run("services");
   check("services", r.code === 0 && r.out.includes("No registered services."), r.all);
   r = run("whoami");
   check("whoami outside a session says how to get an identity", r.code === 1 && r.err.includes('call "cct" with action "status"') && !r.err.includes("cct_whoami"), r.all);
+  mkdirSync(join(dir, "pidmaps"), { recursive: true });
+  writeFileSync(join(dir, "pidmaps/codex_chat-1"), `${ann.id}|ann\n`);
+  r = cli(repo, ["whoami"], { ...b.env, CODEX_THREAD_ID: "chat-1" });
+  check("whoami in the shell of a Codex chat", r.code === 0 && r.out.includes(`peer_id:   ${ann.id}`) && r.out.includes("pools:     demo"), r.all);
   r = run("pool", "remove", "bob", "demo");
   check("pool remove", r.code === 0 && r.out.includes(`Removed bob/${bob.id} from @demo.`), r.all);
   r = run("pool", "close", "demo", "--reason", "done");
@@ -127,6 +135,20 @@ try {
     && r.err.includes("Last bind address: 127.0.0.1") && !listeners().length, r.all);
   r = run("start", "--local");
   check("start --local then succeeds", r.code === 0 && listeners().length === 1 && (await health()).auth === "strict", r.all);
+
+  run("kill");
+
+  // --- refusal 1 for the address alone: the next broker would demand the same token, but serve nobody else ---
+  // On macOS an address of the loopback interface that is no loopback address, so that nothing is open to the network.
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ token: lan }));
+  r = cli(repo, ["start"], { ...b.env, CCT_HOST: process.platform === "darwin" ? "fe80::1%lo0" : "0.0.0.0" });
+  before = listeners()[0];
+  const again = run("restart");
+  check("restart of a broker on a network address without a stored one is refused", r.code === 0 && again.code === 1
+    && again.err.startsWith("This broker serves other machines or demands a token") && alive(before), r.all + again.all);
+  run("kill");
+  rmSync(join(dir, "config.json"));
+  run("start", "--local");
 
   // --- refusal 2 on a broker of 0.3.0 ---
   await register("old", { Authorization: `Bearer ${token()}` });
