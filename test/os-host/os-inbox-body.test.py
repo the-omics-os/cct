@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# test: cases --case idle; --case error; --case abort; --case busy; --case burst; --case settle
 """Private installed-os DM body acceptance; never calls cct_check_messages.
 
 Default: idle body -> held synthetic response (SQLite still unread) -> success ->

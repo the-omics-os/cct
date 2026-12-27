@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# test: cases --case esc; --case restart; --case error-restart; --case compact; --case reload
 """Private installed-os lifecycle acceptance (canonical extension selected).
 
 Actual keyboard Esc over PTY; graceful process restart with --session; actual

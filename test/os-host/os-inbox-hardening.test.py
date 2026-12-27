@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# test: cases --case esc; --case tree-dm; --case tree-pool; --case preflight; --case preflight-fail; --case preflight-auth; --case owner-recovery; --case handled; --case replacement; --case order; --case order-red; --case compaction
 """Installed os 0.2.0 hardening RED cases. Expected exit 1 on unfixed CCT.
 
 Each invocation owns a private HOME, OS/PI dirs, broker, CCT_DIR, os host, and

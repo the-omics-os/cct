@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# test: cases --theme light; --theme dark
 """Real installed TUI CCT cards; private HOME/broker/PTY and synthetic provider.
 
 Only source adapter files are staged; dependencies are independently npm-ci'd by
