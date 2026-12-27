@@ -123,7 +123,7 @@ console.log("--- Coming and going");
   const removed = await broker.session("P2");
   pool("p2", removed.id, a.id);
   await removed.unregister();
-  run("UPDATE pool_members SET status = 'left', left_at = ?, removed_by = ? WHERE peer_id = ?", peer(removed.id).died_at, a.id, removed.id);
+  tx(() => endMembership(removed.id, "p2", { removedBy: a.id }));   // A removal never has the time at which the session ended.
   await removed.heartbeat();
   check("a removed member does not come back by itself", !inPool("p2", removed.id));
   const renamed = await broker.session("P3");
