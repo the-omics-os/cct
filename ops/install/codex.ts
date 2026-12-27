@@ -139,16 +139,23 @@ function removeServer(path: string, text: string): string {
   return printToml(toml);
 }
 
+/** Codex asks before it runs a tool that writes, and also approvals of single tools of 0.2.x do not cover the new ones. */
+export function approvalNote(server: Table | undefined): string | undefined {
+  if (stringValue(server && entry(server, "default_tools_approval_mode")?.value) === "approve") return;
+  return 'Codex reads CCT mail without asking; sending needs approval, so policy "never" refuses it. To allow it, set default_tools_approval_mode = "approve" under [mcp_servers.cct].';
+}
+
 export function codex(context: Context): Change {
   const path = codexConfig();
   const found: Notes = [];
-  let differ = false;
+  let differ = false, approval: string | undefined;
   const config: Edit = {
     path,
     transform(text) {
       if (!context.install) return text === null ? null : setHooks(path, removeServer(path, text), context);
       const base = setFeature(path, setServer(path, text ?? "", found));
       const next = setHooks(path, base, context);
+      approval = approvalNote(parseToml(path, base).tables.find((t) => t.name === "mcp_servers.cct"));
       differ = next !== base;
       return next;
     },
@@ -157,7 +164,7 @@ export function codex(context: Context): Change {
     ? [
       ...new Set(found),
       hooksChanged && "Codex skips new or changed hooks until you approve them. Start Codex, run /hooks and approve the CCT hooks.",
-      'Codex reads CCT mail without asking; sending needs approval, so policy "never" refuses it.',
+      approval,
       "CCT installed for Codex CLI. Restart Codex sessions to activate.",
     ]
     : ["CCT uninstalled from Codex CLI. Restart Codex sessions to deactivate."];

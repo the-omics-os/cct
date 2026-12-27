@@ -39,7 +39,8 @@ for (const session of [new Claude(box.prepare("window"), rows, OLD), new Codex(b
   await surface.send(before, `@${NAME}`, "tok-2-end");
   const script = join(OLD, name === "claude" ? "hook.sh" : "hook-codex.sh"), call = `${JSON.stringify({ session_id: agent.key, tool_name: "Bash" })}\n`;
   const said = await until("a refusal", async () => (await agent.hook(script, call)).stdout, 8_000).catch((error) => error.message);
-  check(`${name}: valid JSON for any name of a pool`, reasonOf(said).includes("quoted"), said);
+  // Such a name breaks the JSON of the old hook, so the flag file holds the ID of the pool.
+  check(`${name}: valid JSON for any name of a pool`, / in [0-9a-f]{8}:1\./.test(reasonOf(said)), said);
 }
 await box.close();
 finish();

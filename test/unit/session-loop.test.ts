@@ -1,7 +1,7 @@
 // The wait loop (session/loop.ts): how it survives a broker that is away, broken or old, and what it writes after each answer.
 import { afterEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { FakeBroker, dir, file, runtime, session, settle, until, write } from "./session-helpers.ts";
@@ -192,6 +192,25 @@ test("an adapter hears of one state at a time, the newest last", async () => {
   await until("heard", () => heard.at(-1) === 2);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual([most, heard.at(-1)], [1, 2]);
+});
+
+test("an adapter hears what a check has handed over also when the broker fails right after it", async () => {
+  let handed: readonly number[] = [];
+  const { broker, self, loop } = await start(new FakeBroker(), runtime({ onState(_state, link) { handed = link.handed; } }));
+  const id = broker.message(self.id!);
+  await until("announced", () => self.state[3] === "1");
+  broker.faults.set("/message/wait", () => { throw new Error("away"); });
+  assert.match(await loop.inbox.check(1, never), /text 1/);
+  assert.deepEqual([...handed], [id]);
+});
+
+test("a pool of 0.2.x with a name that breaks the rule stands in the flag file with its ID", async () => {
+  const { self } = await start();
+  mkdirSync(join(dir, ".cct/flags"), { recursive: true });
+  const entry = { pool_id: "0a1b2c3d", pool_name: 'a "quoted" \\ name', count: 1 };
+  self.files.write({ id: self.id!, name: "x", secret: "s" } as any, { ...self.loop.state, unread: { total: 1, by_pool: [entry] } });
+  const flag = readFileSync(join(dir, ".cct/flags", `${self.id}.unread`), "utf8");
+  assert.match(flag, /^1\|0a1b2c3d:1\|/);
 });
 
 test("the host starts nothing after a stop, and the peer goes offline", async () => {

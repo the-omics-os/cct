@@ -90,9 +90,17 @@ try {
   // --- the wake hook of a project ---
   h = home();
   h.write("proj/sub/x", "");
-  cli(a, ["install", "--claude", "--project"], h.env, h.at("proj"));
+  const stale = { cct: { command: "npx", args: ["tsx", "/gone/cct/server.ts"] }, mine: { command: "x" } };
+  h.write("proj/.claude.json", JSON.stringify({ mcpServers: stale }));
+  r = cli(a, ["install", "--claude", "--project"], h.env, h.at("proj"));
+  check("--project writes the server into .mcp.json, where Claude looks", h.json("proj/.mcp.json").mcpServers.cct.args.join() === join(a, "dist/server.js") && r.out.includes("asks once"), r.all);
+  check("and takes only our entry out of the old place", JSON.stringify(h.json("proj/.claude.json")) === JSON.stringify({ mcpServers: { mine: stale.mine } }));
   check("--project writes beside the project and names the package", wakes(h, h.at("proj/sub")) && !wakes(h, h.at("elsewhere"))
     && commands(h.json("proj/.claude/settings.json")).includes(`/bin/bash "${join(a, "hook.sh")}"`) && !existsSync(h.at(".claude/settings.json")) && !existsSync(h.at(".cct/current")));
+  cli(a, ["uninstall", "--claude", "--project"], h.env, h.at("proj"));
+  check("uninstall --project takes the server out again", !h.read("proj/.mcp.json").includes("cct"));
+  cli(a, ["install", "--claude", "--project"], h.env, h.env.HOME);
+  check("--project in the home folder is the same as without it", h.json(".claude.json").mcpServers.cct !== undefined && !existsSync(h.at(".mcp.json")));
 
   h = home();
   h.write(".claude.json", '{"big": 12345678901234567890}');

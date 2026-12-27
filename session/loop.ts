@@ -217,11 +217,16 @@ export class Loop {
     const epoch = this.epoch;
     try {
       const answer = await this.ask(undefined, { timeoutMs: this.client.remote ? 10_000 : 5_000 }, 0);
-      if (!answer.ok) return new Refused(answer);
+      if (!answer.ok) return this.stale(new Refused(answer));
       if (epoch !== this.epoch) return;
       this.cursor = answer.data.cursor;
       await this.publish(this.stateOf(answer.data));
-    } catch (error) { return error as Error; }
+    } catch (error) { return this.stale(error as Error); }
+  }
+  /** The adapter must know what a check has handed over also when the broker is away, or it would deliver that a second time. */
+  private async stale(problem: Error): Promise<Error> {
+    await this.tell();
+    return problem;
   }
 
   private async publish(state: InboxState): Promise<void> {

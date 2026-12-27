@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { installArgs, nodeCommand } from "../../shared/paths.ts";
@@ -7,9 +7,20 @@ import { jsonEdit } from "../json-edit.ts";
 import { jsonAt, reportForeign, rowsOf, runsServer, setJsonHooks, withoutCopies, type Change, type Context, type Notes } from "./common.ts";
 import { grokHooksFile } from "./grok.ts";
 
+/** Claude reads the servers of a project from .mcp.json only. In the home folder both scopes are the same files. */
 export function claudePaths(project: boolean) {
-  const base = project ? process.cwd() : homedir();
-  return { json: join(base, ".claude.json"), settings: join(base, ".claude", "settings.json") };
+  const own = project && realpathSync(process.cwd()) !== realpathSync(homedir());
+  const base = own ? process.cwd() : homedir();
+  return { json: join(base, own ? ".mcp.json" : ".claude.json"), settings: join(base, ".claude", "settings.json"), own };
+}
+
+/** Up to 0.2.10 `--project` wrote the server into ./.claude.json, where Claude never looks. */
+function withoutOldEntry(): Edit {
+  return jsonEdit(join(process.cwd(), ".claude.json"), (value) => {
+    if (!runsServer(value.mcpServers?.cct)) return;
+    delete value.mcpServers.cct;
+    if (!Object.keys(value.mcpServers).length) delete value.mcpServers;
+  });
 }
 
 const STILL_PRESENT = new Set(["cct_check_messages", "cct_send_message"]);
@@ -66,5 +77,6 @@ export function claude(context: Context): Change {
   notes.push(context.install
     ? `CCT installed for Claude Code (${scope}). Restart sessions to activate.`
     : `CCT uninstalled from Claude Code (${scope}). Restart sessions to deactivate.`);
-  return { edits: [server, settings], notes, hooks: settings, settings: paths.settings };
+  if (context.install && paths.own) notes.push("Claude asks once in this folder whether it may use the server from .mcp.json.");
+  return { edits: [server, settings, ...(paths.own ? [withoutOldEntry()] : [])], notes, hooks: settings, settings: paths.settings };
 }

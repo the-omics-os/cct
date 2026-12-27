@@ -19,7 +19,7 @@ import { osStatus, versionLine } from "./commands.ts";
 import { demandedToken, mask, plainHttpWarning } from "./config.ts";
 import { changes, Fail, isOwnedFile, ownedScript, plan, readText } from "./files.ts";
 import { claude, claudePaths } from "./install/claude.ts";
-import { codex, codexConfig } from "./install/codex.ts";
+import { approvalNote, codex, codexConfig } from "./install/codex.ts";
 import { jsonAt, rowsOf, withoutCopies, type Change, type Context, type InstallState, type Notes } from "./install/common.ts";
 import { grok, grokDir, grokHooksFile } from "./install/grok.ts";
 import { adapterDir } from "./install/os.ts";
@@ -139,8 +139,6 @@ function claudeConfig(state: Partial<InstallState["runtimes"]>): Configured | un
   return user && project ? { ...user, files: [...user.files, ...project.files], hooks: [...user.hooks, ...project.hooks] } : user ?? project;
 }
 
-const CODEX_NOTE = 'Codex reads CCT mail without asking; sending needs approval, so policy "never" refuses it.';
-
 function codexRuntime(state: Partial<InstallState["runtimes"]>): Configured | undefined {
   const path = codexConfig(), text = readText(path);
   if (text === null) return;
@@ -152,7 +150,7 @@ function codexRuntime(state: Partial<InstallState["runtimes"]>): Configured | un
   if (!server && !hooks.length) return;
   const args = [...(value(server, "args") ?? "").matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'/g)].map((match) => stringValue(match[0]));
   const found = configured("codex", { command: stringValue(value(server, "command")), args }, hooks);
-  judge(found, codex(context("codex", state.codex?.dev ?? IS_CHECKOUT)), { note: CODEX_NOTE });
+  judge(found, codex(context("codex", state.codex?.dev ?? IS_CHECKOUT)), { note: approvalNote(server) });
   return found;
 }
 

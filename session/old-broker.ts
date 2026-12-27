@@ -1,5 +1,5 @@
 // A broker of 0.2.4 to 0.2.10 behind the calls of protocol 2, at polling speed. Whatever it does not know is left out or refused.
-// Only loop.ts uses this file, so a later release can delete it.
+// Only loop.ts and runtimes/os.ts use this file, so a later release can delete it.
 import type { BrokerClient } from "../shared/client.ts";
 import { HEARTBEAT_INTERVAL_MS, OLD_BROKER_CHECK_MS } from "../shared/constants.ts";
 import { PAGE_BYTES, PAGE_ROWS, blocks, takePage } from "../shared/message-rules.ts";

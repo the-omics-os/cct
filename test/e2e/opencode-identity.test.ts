@@ -77,6 +77,10 @@ async function runChild(): Promise<void> {
       if (cmd === "start") {
         hooks = await (plugin.default as { server: (i: unknown) => Promise<Hooks> }).server(input);
         send({ event: "started" });
+      } else if (cmd === "start-dispose") {   // closed while the registration is on its way
+        const short = await (plugin.default as { server: (i: unknown) => Promise<Hooks> }).server(input);
+        await short.dispose?.();
+        send({ event: "short" });
       } else if (cmd === "dispose") {
         await hooks?.dispose?.();
         hooks = null;
@@ -312,6 +316,14 @@ async function main(): Promise<void> {
       (m) => m.peer_id === peerA?.id && m.status === "active",
     ) === true,
   );
+
+  const S = spawnChild(mkd("short"), {});
+  await S.waitEvent("ready");
+  S.send("start-dispose");
+  check("a plugin that is closed at once ends", (await S.waitEvent("short")) !== null);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  check("and leaves nobody online", (await sql("SELECT id FROM peers WHERE cwd LIKE '%cct-oc-short.%' AND status = 'active'")).length === 0);
+  S.send("exit");
 
   // 5. Concurrent same-directory processes converge on one row
   console.log("\n=== Concurrent same-directory instances ===");

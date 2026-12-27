@@ -77,6 +77,8 @@ interface InstanceState {
   registerBody: RegisterRequest;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
   stopped: boolean;
+  /** The registration that runs or ran last. It never rejects. */
+  registering?: Promise<boolean>;
   /** Log a broker-unreachable line once per failure streak, not every tick. */
   loggedUnreachable: boolean;
 }
@@ -87,7 +89,13 @@ function log(msg: string): void {
   } catch {}
 }
 
-async function register(state: InstanceState): Promise<boolean> {
+function register(state: InstanceState): Promise<boolean> {
+  const attempt = registerOnce(state);
+  state.registering = attempt;
+  return attempt;
+}
+
+async function registerOnce(state: InstanceState): Promise<boolean> {
   try {
     const res = await registerPeer(state.registerBody);
     if (!res.ok || !res.data) {
@@ -139,6 +147,7 @@ async function tick(state: InstanceState): Promise<void> {
     // "invalid peer_secret": a sibling in this directory now owns the live
     // row; re-registering adopts that row and returns ITS secret, so both
     // processes converge on one identity instead of fighting.
+    if (state.stopped) return;
     log(`heartbeat rejected (${res.error ?? "unknown"}); re-registering`);
     state.identity = null;
     await register(state);
@@ -156,6 +165,8 @@ async function shutdown(state: InstanceState, reason: string): Promise<void> {
     clearInterval(state.heartbeatTimer);
     state.heartbeatTimer = null;
   }
+  // A registration on its way would leave a peer online that nobody signs off.
+  await Promise.race([state.registering, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
   const identity = state.identity;
   state.identity = null;
   if (!identity) {
