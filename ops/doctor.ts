@@ -4,7 +4,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { otherStates, read } from "../session/files.ts";
 import { BrokerClient, BrokerUnreachable } from "../shared/client.ts";
@@ -12,7 +11,7 @@ import {
   CONFIG_PATH, DB_PATH, CCT_DIR, FIRED_DIR, INSTALL_PATH, brokerAddress, configDamaged, readConfig,
 } from "../shared/constants.ts";
 import { duration, peerLabel } from "../shared/message-text.ts";
-import { resolveOsAgentDir, resolveOsExtensionPath } from "../shared/os-adapter-config.ts";
+import { readOsAdapterConfig, resolveOsAgentDir, resolveOsExtensionPath } from "../shared/os-adapter-config.ts";
 import { HOOK_LINK, IS_CHECKOUT, PKG_ROOT } from "../shared/paths.ts";
 import type { HealthResponse, StatusResponse } from "../shared/types.ts";
 import { VERSION } from "../shared/version.ts";
@@ -38,7 +37,9 @@ function say(level: Level, id: string, text: string): void {
   console.log(`${level.padEnd(5)} ${id.padEnd(15)} ${text.replaceAll("\n", `\n${" ".repeat(22)}`)}`);
 }
 
-const message = (error: unknown) => (error as Error).message;
+/** JSON.parse quotes the text around a mistake, and that can be a piece of a token. */
+const unquoted = (text: string) => text.replace(/, (\.{3})?".*"(\.{3})? is not valid JSON/gs, " is not valid JSON");
+const message = (error: unknown) => unquoted((error as Error).message);
 const NAMES: Record<Hooked, string> = { claude: "Claude Code", codex: "Codex", grok: "grok" };
 
 // --- The installation ---
@@ -105,15 +106,15 @@ function configured(runtime: Configured["runtime"], server: any, hooks: string[]
  * Says whether the files of a runtime are what `cct install` would write now. The installer itself answers that: it plans
  * its edits, and nothing is written.
  */
-function judge(found: Configured, change: Change | null, extra: { warnings?: string[]; note?: string } = {}): void {
-  const { runtime } = found, id = `config.${runtime}`;
+function judge(found: Configured, change: Change | null, extra: { warnings?: string[]; note?: string; project?: boolean } = {}): void {
+  const { runtime } = found, id = `config.${runtime}`, repair = `cct install ${extra.project ? "--project " : ""}--${runtime}`;
   const missing = [...found.commands.filter((command) => !onPath(command)), ...found.files.filter((file) => !existsSync(file))];
   const planned = change?.edits.map(plan) ?? [];
   const notes: Notes = change ? (typeof change.notes === "function" ? change.notes(false) : change.notes) : [];
   const warnings = [...notes.filter((note): note is string => typeof note === "string" && note.startsWith("Kept ")), ...extra.warnings ?? []];
   const note = extra.note ? `\n${extra.note}` : "";
-  if (missing.length) return say("FAIL", id, `does not exist: ${[...new Set(missing)].join(", ")}. Run: cct install --${runtime}${note}`);
-  if (planned.some(changes)) warnings.unshift(`differs from what this installation writes. run: cct install --${runtime}`);
+  if (missing.length) return say("FAIL", id, `does not exist: ${[...new Set(missing)].join(", ")}. Run: ${repair}${note}`);
+  if (planned.some(changes)) warnings.unshift(`differs from what this installation writes. run: ${repair}`);
   say(warnings.length ? "WARN" : "OK", id, (warnings.join("\n") || "as installed") + note);
 }
 
@@ -126,7 +127,7 @@ function claudeScope(state: Partial<InstallState["runtimes"]>, project: boolean)
   const server = jsonAt(paths.json).mcpServers?.cct, hooks = jsonHooks(jsonAt(paths.settings));
   if (!server && !hooks.length) return;
   const found = configured("claude", server, hooks);
-  judge(found, claude(context("claude", state.claude?.dev ?? IS_CHECKOUT, project)));
+  judge(found, claude(context("claude", state.claude?.dev ?? IS_CHECKOUT, project)), { project });
   return found;
 }
 
@@ -134,7 +135,8 @@ function claudeConfig(state: Partial<InstallState["runtimes"]>): Configured | un
   const user = claudeScope(state, false);
   // In the home folder both scopes are the same files.
   const project = claudePaths(true).json === claudePaths(false).json ? undefined : claudeScope(state, true);
-  return user ?? project;
+  // A session loads both, so both are tested.
+  return user && project ? { ...user, files: [...user.files, ...project.files], hooks: [...user.hooks, ...project.hooks] } : user ?? project;
 }
 
 const CODEX_NOTE = 'Codex reads CCT mail without asking; sending needs approval, so policy "never" refuses it.';
@@ -175,9 +177,10 @@ function grokRuntime(state: Partial<InstallState["runtimes"]>): Configured | und
 function osRuntime(): Configured | undefined {
   const os = osStatus();
   if (os.errors.length) {
-    say("FAIL", "config.os", os.errors.join("\n"));
+    say("FAIL", "config.os", unquoted(os.errors.join("\n")));
     return;
   }
+  if (os.wrapper) readOsAdapterConfig(); // throws if the wrapper could not find the adapter that it wraps
   const extensions: unknown[] = jsonAt(join(resolveOsAgentDir(), "settings.json")).extensions ?? [];
   const server = jsonAt(join(adapterDir(), "mcp.json")).mcpServers?.cct;
   const own = extensions.filter((item): item is string => typeof item === "string").map((item) => resolveOsExtensionPath(item))
@@ -233,6 +236,14 @@ function checkouts(all: readonly Configured[], state: Partial<InstallState["runt
 // command line, so no word of it may look like the option of a one-shot run.
 const WRAPPER = `k=\${3:-$$}; printf '%s\\n' "$4" > "$CCT_DIR/sessions/$k.$1.state"; /bin/bash "$2" "\${@:5}"; exit $?`;
 
+/** Ends a process and everything it started, so that a hook that hangs does not stay. */
+function killTree(pid: number): void {
+  const rows = (spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "").split("\n").map((row) => row.trim().split(/\s+/).map(Number));
+  const all = [pid];
+  for (const parent of all) all.push(...rows.filter((row) => row[1] === parent).map(([child]) => child));
+  for (const one of all) try { process.kill(one, "SIGKILL"); } catch {}
+}
+
 interface Trial { runtime: Hooked; script: string; line: string; input: object; ms: number; args?: string[]; env?: Record<string, string> }
 
 /** Runs a hook against a state file of its own, in a folder of its own. `code` is null if it took too long. */
@@ -251,13 +262,12 @@ function trial({ runtime, script, line, input, ms, args = [], env = {} }: Trial)
     let timer: NodeJS.Timeout | undefined;
     const end = (code: number | null) => {
       clearTimeout(timer);
-      // A hook that is still running ends by itself once the wrapper is gone.
       child.stdout.destroy();
       child.stderr.destroy();
       rmSync(dir, { recursive: true, force: true });
       resolve({ code, out, err });
     };
-    timer = setTimeout(() => { child.kill("SIGKILL"); end(null); }, ms);
+    timer = setTimeout(() => { killTree(child.pid!); end(null); }, ms);
     child.on("error", () => end(null));
     child.on("close", (code) => end(code));
   });
@@ -299,14 +309,14 @@ async function liveHooks(all: readonly Configured[]): Promise<void> {
   for (const runtime of Object.keys(SCRIPTS) as Hooked[]) {
     const found = all.find((item) => item.runtime === runtime);
     // Only a file of ours that is there is run, never the configured command line.
-    const script = (name: string) => found?.hooks.map((command) => ownedScript(command)!).find((path) => basename(path) === name && existsSync(path));
-    const busy = script(SCRIPTS[runtime]);
-    if (busy) await blocks(runtime, busy);
-    else say("-", `hook.${runtime}`, found ? "no CCT hook to test" : "not configured");
+    const scripts = (name: string) => new Set(found?.hooks.map((command) => ownedScript(command)!).filter((path) => basename(path) === name && existsSync(path)));
+    const busy = scripts(SCRIPTS[runtime]);
+    for (const script of busy) await blocks(runtime, script);
+    if (!busy.size) say("-", `hook.${runtime}`, found ? "no CCT hook to test" : "not configured");
     if (runtime !== "claude") continue;
-    const waiter = script("wait.sh");
-    if (waiter) await wakes(waiter);
-    else say("-", "hook.wait", found ? "no CCT wake hook to test" : "not configured");
+    const waiters = scripts("wait.sh");
+    for (const script of waiters) await wakes(script);
+    if (!waiters.size) say("-", "hook.wait", found ? "no CCT wake hook to test" : "not configured");
   }
 }
 
@@ -352,6 +362,8 @@ function waiters(status: StatusResponse | undefined): void {
 }
 
 async function brokerCheck(client: BrokerClient): Promise<Broker> {
+  const before = count.FAIL;
+  const fine = (text: string) => { if (count.FAIL === before) say("OK", "broker", text); };
   if (configDamaged()) say("FAIL", "broker", `${CONFIG_PATH} is damaged. Repair or delete it.`);
   const overrides = ["CCT_BROKER", "CCT_TOKEN", "CCT_HOST", "CCT_PORT"].flatMap((name) => {
     const value = process.env[name];
@@ -380,30 +392,39 @@ async function brokerCheck(client: BrokerClient): Promise<Broker> {
     }
   } catch (error) {
     if (!(error instanceof BrokerUnreachable)) throw error;
-    say("FAIL", "broker", `${where}: unreachable (${error.message})${client.remote ? "" : ". Run: cct start"}`);
+    say("FAIL", "broker", `${where}: unreachable (${error.message})${client.remote || !error.refused ? "" : ". Run: cct start"}`);
     return {};
   }
 
   if (client.remote) {
-    say("OK", "broker", `${where} (PID checks skipped: the broker is on another machine)`);
+    fine(`${where} (PID checks skipped: the broker is on another machine)`);
     return { health, status };
   }
+  // A forwarded port looks like a local broker.
+  const elsewhere = (why: string) => say("WARN", "broker", `${where}: it answers, but ${why}. If it runs on another machine: cct config set remote true`);
   const noted = brokerFile();
-  // A forwarded port looks like a local broker. A broker of 0.2.x writes no broker.json.
   if (health.protocol && (noted.port !== client.port || noted.pid !== health.pid)) {
-    say("WARN", "broker", `${where}: it answers, but ${CCT_DIR}/broker.json does not name it. If it runs on another machine: cct config set remote true`);
+    elsewhere(`${CCT_DIR}/broker.json does not name it`);
     return { health, status };
   }
+  let problem = "";
   try {
     const running = await findBroker(client.port, client);
-    say(running ? "OK" : "FAIL", "broker", running ? `${where}, PID ${running.pid}` : `${where}: no process holds the port`);
+    if (running) fine(`${where}, PID ${running.pid}`);
+    else problem = "no process holds the port";
   } catch (error) {
     if (!(error instanceof Fail)) throw error;
-    say("FAIL", "broker", `${where}: ${error.message.replace(" Nothing stopped.", "")}`);
+    problem = error.message.replace(" Nothing stopped.", "");
   }
-  if (health.auth === "lan" && !isLoopback(noted.host ?? "127.0.0.1")) {
+  if (problem && health.protocol) say("FAIL", "broker", `${where}: ${problem}`);
+  // A broker of 0.2.x writes no broker.json, so only its process tells.
+  else if (problem) elsewhere("no CCT broker was found among the processes here");
+  const host = noted.host ?? "127.0.0.1";
+  if (health.auth === "lan" && !isLoopback(host)) {
     for (const net of Object.values(networkInterfaces()).flat()) {
       if (!net || net.internal) continue;
+      // Only an address that the broker serves: 0.0.0.0 is every IPv4 address, "::" every address.
+      if (host === "0.0.0.0" ? net.family !== "IPv4" : host !== "::" && net.address !== host) continue;
       const address = net.family === "IPv6" ? `[${net.address}]` : net.address;
       const warning = await plainHttpWarning(`http://${address}:${client.port}`, "token");
       if (!warning) continue;
@@ -428,7 +449,7 @@ function sessions({ health, status }: Broker, remote: boolean): void {
   if (!health) return say("-", "sessions", "skipped: no broker answers");
   if (!status) return say("-", "sessions", health.protocol ? "unknown" : "unknown: a broker of 0.2.x does not tell");
   const old = status.sessions.filter((s) => !s.client_version);
-  const total = `${status.sessions.length} sessions, ${old.length} older than ${VERSION}`;
+  const total = `${status.sessions.length} sessions, ${old.length} older than 0.3.0`; // newer ones send their version
   if (!old.length) return say("OK", "sessions", total);
   const lines = old.map((s) => `${peerLabel(s.id, s.name)}  ${s.runtime}  ${s.cwd}`
     + (s.runtime === "opencode" ? "  (needs no restart)" : remote ? "" : `  code: ${codeFolder(s.pid)}`));
@@ -445,11 +466,14 @@ function auth({ health }: Broker, remote: boolean): void {
   say("WARN", "auth", "another user account on this computer can use this broker. When no old session is left: cct config set strict on, then cct restart");
 }
 
-function database(remote: boolean): void {
+async function database(remote: boolean): Promise<void> {
   if (remote) return say("-", "database", "skipped: the broker is on another machine");
   if (!existsSync(DB_PATH)) return say("-", "database", "no database yet");
   try {
+    // Loaded here, because Node 22 prints a warning, which every other command would show too.
+    const { DatabaseSync } = await import("node:sqlite");
     // Without a WAL file nobody has the database open, and only "immutable" reads it without creating one.
+    // With one that a crash has left, SQLite builds its index file cct.db-shm anew. The next broker does the same.
     const db = new DatabaseSync(existsSync(`${DB_PATH}-wal`) ? DB_PATH : new URL(`${pathToFileURL(DB_PATH)}?immutable=1`), { readOnly: true });
     try {
       const check = db.prepare("PRAGMA quick_check").all().map((row) => String(row.quick_check));
@@ -487,7 +511,7 @@ async function run(): Promise<void> {
   }
   sessions(found, remote);
   auth(found, remote);
-  database(remote);
+  await database(remote);
   const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   console.log(`${many(count.FAIL, "failure")}, ${many(count.WARN, "warning")}`);
 }

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrokerClient, BrokerUnreachable } from "../shared/client.ts";
-import { contextText, messageText, results } from "../shared/message-text.ts";
+import { age, contextText, messageText, results } from "../shared/message-text.ts";
 import { resolveOsAgentDir, isOwnedOsExtension, osAdapterConfigPath } from "../shared/os-adapter-config.ts";
 import { PKG_ROOT } from "../shared/paths.ts";
 import type { Answer, HealthResponse, PeerInfo, PoolEntry, PeerEntry } from "../shared/types.ts";
@@ -48,16 +48,20 @@ function table(columns: [string, number][], rows: string[][]): void {
   console.log([header, "-".repeat(header.length), ...rows.map(line)].join("\n"));
 }
 
-interface Peer { id: string; name: string; cwd: string; branch: string | null; summary: string; pools: string[]; roles: string[] }
+interface Peer {
+  id: string; name: string; cwd: string; branch: string | null; summary: string; pools: string[]; roles: string[];
+  /** " offline 3h"; a broker of 0.2.x lists online agents only. */
+  away: string;
+}
 
 async function peerList(old: boolean): Promise<Peer[]> {
   if (old) {
     return data(await client.postOld("/list-peers", {})).map((p: PeerInfo) => ({
-      ...p, branch: p.git_branch, pools: p.pools.map((pool) => pool.pool_name), roles: p.pools.map((pool) => `${pool.pool_name}(${pool.role})`),
+      ...p, branch: p.git_branch, pools: p.pools.map((pool) => pool.pool_name), roles: p.pools.map((pool) => `${pool.pool_name}(${pool.role})`), away: "",
     }));
   }
   const { peers } = data(await client.post("/peer/list", CLI));
-  return peers.map((p: PeerEntry) => ({ ...p, branch: p.git_branch, roles: p.pools }));
+  return peers.map((p: PeerEntry) => ({ ...p, branch: p.git_branch, roles: p.pools, away: p.state === "offline" ? ` offline ${age(p.last_seen)}` : "" }));
 }
 
 interface Pool { name: string; purpose: string; members: { name: string; role: string }[]; status: string }
@@ -164,7 +168,7 @@ export async function status(args: readonly string[]): Promise<void> {
   if (mismatch) console.log(mismatch);
   if (peers.length) {
     console.log("\nPeers:");
-    for (const p of peers) console.log(`  ${p.name} (${p.id}) — ${p.cwd} [${p.branch ?? "no branch"}] pools: ${p.pools.join(", ") || "none"}`);
+    for (const p of peers) console.log(`  ${p.name} (${p.id})${p.away} — ${p.cwd} [${p.branch ?? "no branch"}] pools: ${p.pools.join(", ") || "none"}`);
   }
   if (pools.length) {
     console.log("\nPools:");
@@ -202,7 +206,7 @@ export async function peers(): Promise<void> {
   const list = await peerList((await broker()).old);
   if (!list.length) return console.log("No active peers.");
   table([["Name", 20], ["ID", 10], ["CWD", 30], ["Branch", 15], ["Summary", 25], ["Pools", 0]],
-    list.map((p) => [p.name, p.id, p.cwd, p.branch ?? "-", p.summary || "-", p.pools.join(", ") || "-"]));
+    list.map((p) => [p.name, p.id, p.cwd, p.branch ?? "-", p.summary || "-", (p.pools.join(", ") || "-") + p.away]));
 }
 
 export async function pools(): Promise<void> {
@@ -272,9 +276,9 @@ async function needsNewBroker(): Promise<void> {
 }
 
 export async function broadcast(args: readonly string[]): Promise<void> {
-  const [pool, ...words] = args;
-  // Only at an end, so that the words of a message are never taken for the option.
-  const next = words.at(-1) === "--next" ? Boolean(words.pop()) : words[0] === "--next" ? Boolean(words.shift()) : false;
+  // Only before the message or at its end, so that its words are never taken for the option.
+  const at = [0, 1, args.length - 1].find((i) => args[i] === "--next"), next = at !== undefined;
+  const [pool, ...words] = args.filter((_, i) => i !== at);
   if (!pool || !words.length) throw new Fail("Usage: cct broadcast <pool-name> <message...> [--next]");
   const body = words.join(" ");
   if (next) await needsNewBroker();
