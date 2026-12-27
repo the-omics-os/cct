@@ -71,7 +71,7 @@ async function scenario(runtime: Runtime): Promise<void> {
     client = new Client({ name: "footer-e2e", version: "1" }, { capabilities: {} });
     await client.connect(transport);
     const whoami: any = await client.callTool({ name: "cct", arguments: { action: "status" } });
-    const recipient = runtime === "os" ? /^you: ([^/]+)\/(\S+)/.exec(whoami.content[0].text) : /Peer ID: (\S+)/.exec(whoami.content[0].text);
+    const recipient = /^you: ([^/]+)\//m.exec(whoami.content[0].text);
     assert.ok(recipient, whoami.content[0].text);
     const peerId = recipient[1];
 
