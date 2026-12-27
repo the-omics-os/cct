@@ -128,18 +128,19 @@ class Doorbell {
   }
 
   private async ring({ chat, wakeId, blockId }: typeof this.latest): Promise<void> {
-    const bell = file(chat, "bell"), told = file(chat, "told");
+    const bell = file(chat, "bell"), told = file(chat, "told"), before = read(told), now = String(Math.max(blockId, Number(before) || 0));
     try { writeFileSync(bell, `${wakeId}\n`, { flag: "wx", mode: 0o600 }); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") remove(bell);   // a full disk leaves an empty file
       return;
     }
-    if (await this.queue(chat, wakeId).catch(() => false)) {
+    // Noted before the call: its turn can start, and free the bell, before the program ends. Another server of this chat would ring again.
+    if (put(told, now) && await this.queue(chat, wakeId).catch(() => false)) {
       this.failedFor = 0;
-      if (blockId > (Number(read(told)) || 0)) put(told, String(blockId));
-    } else {
-      this.failedFor = wakeId;
-      remove(bell);
+      return;
     }
+    this.failedFor = wakeId;
+    if (read(told) === now) put(told, before || "0");
+    remove(bell);
   }
   private queue(chat: string, id: number): Promise<boolean> {
     return new Promise((resolve) => {
