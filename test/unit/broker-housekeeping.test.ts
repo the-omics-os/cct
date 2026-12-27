@@ -94,6 +94,7 @@ console.log("--- Clean-up");
   await recent.heartbeat();
   await days(12);
   const news = await send(stay, "wanted");
+  await send(stay, "@open");   // Unread by the one that is long away, but not written to it.
   await days(4);
   check("both identities are still known", exists("peers", silent.id) && exists("peers", wanted.id));
   await broker.clean();

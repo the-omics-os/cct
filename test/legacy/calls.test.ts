@@ -106,10 +106,10 @@ console.log("--- Offline recipients");
     await post("/pool/join", { ...member.auth, pool_name: "team" });
     many.push(member);
   }
-  const prefix = await session("de");   // "dev" is online
-  for (const each of [...many, prefix]) await each.unregister();
+  const prefix = await session("de"), twin = await session("de-again", { name: "de" });   // "dev" is online
+  for (const each of [...many, prefix, twin]) await each.unregister();
   const names = (await list()).filter(({ summary }) => summary.startsWith("[OFFLINE")).map(({ name }) => name);
-  check("those with a name at risk come first, then at most 30", names[0] === "de" && names.length === 31, names.join());
+  check("those with a name at risk come first, each name once, then at most 30", names[0] === "de" && names.lastIndexOf("de") === 0 && names.length === 31, names.join());
   const crowd = (await post("/message/send", { ...lead.auth, pool_name: "team", body: "x" })).data;
   check("a crowd: five names, and the number online is still right", crowd.stale_recipients.length === 5 && crowd.recipient_count - 5 === 2, JSON.stringify(crowd));
 }

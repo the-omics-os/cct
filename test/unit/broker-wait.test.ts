@@ -1,5 +1,6 @@
 // POST /message/wait: the cursor, parked requests, and what they answer.
-import http from "node:http";
+import { EventEmitter } from "node:events";
+import http, { type ServerResponse } from "node:http";
 import { check, finish } from "../harness/check.ts";
 import { sleep, until } from "../harness/env.ts";
 import { testBroker } from "./broker-helpers.ts";
@@ -152,7 +153,23 @@ console.log("--- Limits, connections, presence");
   send([me.id]);
   await going;
   check("the end of a wait does not bring a peer back that has said goodbye", !isOnline(me.id));
-  check("a hold time above the limit is no error", (await me.wait({ timeout_ms: 9_000_000 })).changed === true);
+}
+{
+  // Called without HTTP, because 2,000 waits would need as many connections.
+  const { wait } = await import("../../broker/wait.ts"), many = await Promise.all(Array.from({ length: 251 }, (_, i) => broker.session(`many-${i}`)));
+  const real = globalThis.setTimeout, times = new Set<unknown>();
+  globalThis.setTimeout = ((work: () => void, ms?: number) => { times.add(ms); return real(work, ms); }) as typeof setTimeout;
+  const res = () => Object.assign(new EventEmitter(), { destroyed: false }) as unknown as ServerResponse;
+  const open = async ({ id, call }: (typeof many)[number]) => { const one = res(); return { one, answer: wait({ ...call, cursor: cursorOf(id), timeout_ms: 9_000_000 }, { trusted: true, version: "0.3.0", res: one }) }; };
+  const waits = [];
+  for (const peer of many.slice(0, 250)) for (let i = 0; i < 8; i++) waits.push(await open(peer));
+  globalThis.setTimeout = real;
+  check("the broker holds a wait for 55 s at most", [...times].join() === "55000", [...times].join());
+  const { answer } = await open(many[250]), refused = await answer.then(() => null, (error) => error);
+  check("and 2,000 of them in total", openWaits() === 2_000 && refused?.status === 429 && refused.code === "too_many_waits", `${openWaits()} ${refused}`);
+  for (const { one } of waits) one.emit("close");
+  await Promise.all(waits.map(({ answer }) => answer));
+  check("which leave nothing behind", openWaits() === 0);
 }
 await broker.close();
 finish();

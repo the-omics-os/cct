@@ -57,6 +57,8 @@ const peer = (id: string) => findPeer(id)!;
   check("waker: a heartbeat does not change it", waker(old.id) === true);
   await next.wait();
   check("waker: false as soon as a wait says so", waker(old.id) === false);
+  await broker.post("/heartbeat", next.call, { old: true });
+  check("the version of a connection is that of its latest sign of life", waker(old.id) === null);
   broker.awake(50_000);
   check("waker: false for an offline peer", waker(old.id) === false);
 }
