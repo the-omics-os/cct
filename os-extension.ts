@@ -442,7 +442,7 @@ export default function inboxExtension(pi: Api): void {
           paused = true;
           pausedFor = `paused: the model request failed and a retry will not fix it (${fatalError}); inbox retained. Fix it, then type anything or /cct-wake resume`;
           status(ctx, pausedFor, "paused: request error");
-          if (ctx.mode === "interactive") ctx.ui.notify(`CCT: delivery paused. The model request failed: ${fatalError}. Fix it, then type anything or run /cct-wake resume.`, "warning");
+          if (ctx.mode === "tui") ctx.ui.notify(`CCT: delivery paused. The model request failed: ${fatalError}. Fix it, then type anything or run /cct-wake resume.`, "warning");
         } else failure(ctx);
       }
     }

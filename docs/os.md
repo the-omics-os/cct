@@ -172,7 +172,7 @@ node test/run.mjs test/e2e/os-inbox-pump.test.ts        # controller checks
 node test/run.mjs test/e2e/os-inbox-server.test.ts
 node test/run.mjs test/e2e/os-inbox-renderer.test.ts    # sender/body projection and width/control safety
 node test/run.mjs package                               # installers
-node test/run.mjs os-host                               # needs CCT_OS_BIN and CCT_OS_ADAPTER (an installed os)
+node test/run.mjs os-host                               # needs an installed os and CCT_OS_ADAPTER
 ```
 
 Recorded acceptance covers controller and private-server receipt gates,

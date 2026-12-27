@@ -41,6 +41,7 @@ changed, so expect one full prompt-cache miss at the first request of each resum
 ### Fixed
 
 - `cct install --project` writes the server into `.mcp.json`. It used `./.claude.json` before, where Claude Code never looks.
+- os: the warning after a model error that no retry can fix is shown. It never was.
 
 ### Removed
 

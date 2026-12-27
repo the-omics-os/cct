@@ -281,6 +281,7 @@ def run(h):
         h.until("failed response settled", lambda: h.events("agent_settled"))
         h.quiet(9, 1, [ident])  # The first retries would come after 2 and 4 s.
         h.require("the footer says why nothing happens", b"paused: request error" in (h.root / "tui.raw").read_bytes())
+        h.require("and one warning tells the user", b"delivery paused" in (h.root / "tui.raw").read_bytes())
         h.prompt("Human has signed in again.")
         h.request(2, [payload])
         h.release(2)

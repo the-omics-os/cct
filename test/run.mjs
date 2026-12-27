@@ -24,6 +24,7 @@ const GROUPS = {   // files at the same time, time limit of a file in seconds
   unit: [4, 60], e2e: [2, 60], legacy: [2, 60], compat: [2, 60], rollback: [2, 60], security: [2, 60],
   cache: [2, 60], package: [2, 60], loss: [1, 180], perf: [1, 180], "os-host": [1, 600],
 };
+// Handed on to the tests. Only the adapter has to be named; the tests find os in PATH and say themselves what else is missing.
 const OS_HOST = ["CCT_OS_BIN", "CCT_OS_ADAPTER", "CCT_OS_DIST"];
 const LOADER = join(REPO, "node_modules/tsx/dist/loader.mjs");
 const PROGRAMS = { ".ts": [process.execPath, "--import", LOADER], ".mjs": [process.execPath], ".sh": ["/bin/bash"], ".py": ["python3", "-u"] };
@@ -143,7 +144,7 @@ async function main(names) {
       add("cache", filesOf("cache"));
       add("loss", filesOf("loss"), { args: ["--seed=1"], env: { CCT_TEST_SETTLE_MS: "300" } });
     } else if (GROUPS[name]) {
-      const files = filesOf(name), missing = name === "os-host" ? OS_HOST.filter((variable) => !process.env[variable]) : [];
+      const files = filesOf(name), missing = name === "os-host" && !process.env.CCT_OS_ADAPTER ? ["CCT_OS_ADAPTER"] : [];
       if (files.length && !missing.length) add(name, files);
       else { totals.skipped++; console.log(`SKIP         ${name}: ${missing.length ? `${missing.join(", ")} not set` : "no test files"}`); }
     } else {
