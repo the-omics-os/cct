@@ -1,6 +1,6 @@
 // Facts about processes and the project folder. A PID alone can name another process later, so start times count too.
 import { execFile, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import type { HostProcess } from "../runtimes/types.ts";
 
@@ -39,6 +39,17 @@ export const hasTerminal = (tty: string): boolean => !["", "-", "?", "??"].inclu
 export const isOneShot = (command: string): boolean => command.split(/\s+/).some((word) => word === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(word));
 
 export const commandLine = (pid: number): string => ps(pid, ["command"]);
+/** Path of the program, or only its name. */
+export const programPath = (pid: number): string => ps(pid, ["comm"]);
+
+/** The folder that a process runs in, undefined if the system does not tell. */
+export function folderOf(pid: number): string | undefined {
+  try { return readlinkSync(`/proc/${pid}/cwd`); } catch {}
+  // A program may pass on a PATH without the folder that has lsof on macOS.
+  const env = { ...process.env, PATH: `${process.env.PATH ?? ""}:/usr/sbin` };
+  const { stdout } = spawnSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8", env, timeout: 2_000 });
+  return /^n(\/.*)$/m.exec(stdout ?? "")?.[1];
+}
 
 // --- Start times ---
 

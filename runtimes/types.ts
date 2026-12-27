@@ -47,6 +47,8 @@ export interface Link {
   client: BrokerClient;
   /** null: not registered. */
   peer: { id: string; name: string; secret: string } | null;
+  /** The conversation that this peer stands for. A tool call can have told the adapter of a newer one. */
+  chat: string;
   /** IDs that were handed to the agent and are not confirmed yet; `exclude_ids` of /message/inbox. */
   handed: number[];
 }
@@ -73,7 +75,7 @@ export interface Runtime {
   /** First part of the names in sessions/; `chat` is "" as long as it is not known. null: hooks could not find such a file, so none is written. */
   fileKey(chat: string): string | null;
   /** The chat is only guessed. */
-  guess?(): boolean;
+  guess?(chat: string): boolean;
   /** Name in pidmaps/, for hooks and commands of 0.2.x, and a third field for its line. */
   pidmapFile(chat: string): string | null;
   pidmapExtra?(chat: string): string;

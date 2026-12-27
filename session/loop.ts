@@ -218,7 +218,7 @@ export class Loop {
   private async tell(): Promise<void> {
     try { await this.runtime.onState?.(this.state, this.link()); } catch (error) { console.error(`CCT: ${(error as Error).stack}`); }
   }
-  private link(): Link { return { client: this.client, peer: this.identity.me, handed: this.inbox.handed() }; }
+  private link(): Link { return { client: this.client, peer: this.identity.me, chat: this.identity.chatId, handed: this.inbox.handed() }; }
   private write(): void { this.files.write(this.identity.me, this.state); }
 
   private changed(before: Me | null): void {

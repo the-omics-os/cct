@@ -1,10 +1,12 @@
 // Which agent program started this server, and its adapter.
 import { type Ancestor, ancestors, hostProcess } from "../session/host.ts";
 import { claude } from "./claude.ts";
+import { codex } from "./codex.ts";
+import { grok } from "./grok.ts";
 import { type HostProcess, RUNTIMES, type Runtime, type RuntimeName } from "./types.ts";
 
 /** A program without an entry is still served by old-server.ts. */
-const ADAPTERS: Partial<Record<RuntimeName, (host: HostProcess) => Runtime>> = { claude };
+const ADAPTERS: Partial<Record<RuntimeName, (host: HostProcess) => Runtime>> = { claude, codex, grok };
 
 const named = (name: string | undefined): RuntimeName | undefined => RUNTIMES.find((runtime) => runtime === name);
 

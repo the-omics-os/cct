@@ -41,6 +41,14 @@ export function put(path: string, text: string): boolean {
   }
 }
 
+/** State files of the other servers that live. `key`: first part of the name. */
+export function* otherStates(own = process.pid, living = alive): Generator<{ key: string; pid: string; path: string }> {
+  for (const name of names(SESSIONS_DIR)) {
+    const [key, pid, kind] = name.split(".");
+    if (kind === "state" && Number(pid) !== own && living(Number(pid))) yield { key, pid, path: join(SESSIONS_DIR, name) };
+  }
+}
+
 /** `DM:2,billing:1`. A pool whose name breaks the rule for names stands here with its ID, because the line reaches the agent. */
 function label(entries: readonly UnreadEntry[]): string {
   const known = entries.map((entry) => ({ ...entry, pool_name: entry.pool_id === null || isPoolName(entry.pool_name) ? entry.pool_name : entry.pool_id }));
@@ -91,7 +99,7 @@ export class SessionFiles {
     const { key } = this, path = key ? join(SESSIONS_DIR, `${key}.${process.pid}.state`) : "";
     const line = [
       1, this.runtime.name, peer?.id ?? "-", state.blockId, state.unread.total, state.wakeId, this.runtime.wake(),
-      label(state.unread.by_pool), state.pools, this.runtime.guess?.() ? 1 : 0,
+      label(state.unread.by_pool), state.pools, this.runtime.guess?.(this.chat) ? 1 : 0,
     ].join("|");
     if (path !== this.state.path || line !== this.state.line) {
       const written = !path || put(path, line);
@@ -143,11 +151,7 @@ export class SessionFiles {
 
   /** First part of the state file of another living server of this peer. */
   twin(peerId: string): string | undefined {
-    for (const name of names(SESSIONS_DIR)) {
-      const [key, pid, kind] = name.split(".");
-      if (kind !== "state" || Number(pid) === process.pid || !alive(Number(pid))) continue;
-      if (read(join(SESSIONS_DIR, name)).split("|")[2] === peerId) return key === String(Number(key)) ? key : pid;
-    }
+    for (const { key, pid, path } of otherStates()) if (read(path).split("|")[2] === peerId) return key === String(Number(key)) ? key : pid;
   }
 
   // --- IDs that were handed over and are not confirmed ---

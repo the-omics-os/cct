@@ -241,10 +241,15 @@ export class Tools {
   }
 
   private async check({ requestId, signal }: Request, role: "main" | "subagent"): Promise<string> {
-    const { identity, state, runtime } = this.loop;
-    if (role === "subagent" && state.unread.total) return mainAgentReads(state.unread.total);
-    if (role === "subagent") return checkText(identity.me!, { messages: [], waiting: 0, set_aside: [] });
-    const text = await this.loop.inbox.check(requestId, signal);
+    const { loop } = this, { identity, runtime } = loop;
+    if (role === "subagent") {
+      // Its server may be so new that it has no state yet.
+      await loop.queue(() => loop.refresh());
+      if (loop.away) throw loop.away;
+      const { total } = loop.state.unread;
+      return total ? mainAgentReads(total) : checkText(identity.me!, { messages: [], waiting: 0, set_aside: [] });
+    }
+    const text = await loop.inbox.check(requestId, signal);
     const note = signal.aborted ? undefined : runtime.checkNote?.(identity.wasOld);   // it comes only once
     return note ? `${text}\n${note}` : text;
   }

@@ -1,6 +1,8 @@
 // test: fast
 // Every simulated program with the real broker, server and hooks or extension: a message reaches a busy session, and the next
 // prompt, once and with its text. Each silent check has a speaking one on the same session.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { claude } from "../harness/claude-hooks.ts";
 import { codex } from "../harness/codex-host.ts";
@@ -51,23 +53,22 @@ const refusal = /1 unread message\(s\)/;
   await a.prompt("work");
   await until("the monitor is known", async () => !(await a.tool("run_terminal_command")).context);
   check("grok, busy: silent without mail", !(await a.tool("run_terminal_command")).context);
-  a.onWake = async () => {};   // The agent ignores the line, so the hooks must speak too.
+  // A message is announced once. The monitor collects for a second, so hooks that run in that second come first.
+  const told = () => until("the session has the message", () => Number(readFileSync(join(box.dir, "sessions", `${a.agent.host.pid}.${a.agent.serverPid}.state`), "utf8").split("|")[4]) > 0);
   let sent = await send(a.agent.id);
-  await until("the monitor prints a line", () => a.wakes.length === 1);
+  await told();
   check("grok, busy: the hook adds one note", refusal.test((await a.tool("run_terminal_command")).context ?? "") && !(await a.tool("run_terminal_command")).context);
-  await a.tool("cct__cct_check_messages");
-  await a.tool("cct__cct_check_messages");
+  check("grok: the check returns the message", (await a.tool("cct__cct_check_messages")).text!.includes(`tok-${sent}-end`));
   sent = await send(a.agent.id);
-  await until("the monitor prints a line", () => a.wakes.length === 2);
+  await told();
   const held = await a.stop();
   check("grok: the end of the turn is held once", refusal.test(held.refused ?? ""), held.refused);
-  check("grok: the check returns the message", (await a.tool("cct__cct_check_messages")).text!.includes(`tok-${sent}-end`));
+  check("grok: the check returns the second message", (await a.tool("cct__cct_check_messages")).text!.includes(`tok-${sent}-end`));
   check("grok: then the turn ends", !(await a.stop()).refused);
-  await a.settled();
   let woken = "";
   a.onWake = async () => { woken = (await a.tool("cct__cct_check_messages")).text!; };
   sent = await send(a.agent.id);
-  await until("the monitor starts a turn", () => a.wakes.length === 3);
+  await until("the monitor starts a turn", () => a.wakes.length === 1);
   await a.settled();
   check("grok, idle: the monitor wakes it and the check returns the message", woken.includes(`tok-${sent}-end`), woken);
   await a.agent.host.quit();
