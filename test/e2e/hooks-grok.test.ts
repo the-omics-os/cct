@@ -49,6 +49,9 @@ for (const shell of SHELLS) {
   same(at("a runner between grok and the hook"), await deep(1), `note: ${note(4, "DM:3,billing:1")}`);
   files.write("told", "");
   same(at("  more than four processes: silent"), await deep(4), "pass");
+  // Another grok that this one started: it has no server, and the mail above is not its own.
+  const inner = `const { stdout } = require("child_process").spawnSync(process.argv[1], [process.argv[2]], { input: "{\\"toolName\\":\\"bash\\"}" }); process.stdout.write(stdout)`;
+  same(at("a grok without a server below another grok: silent"), saw(await agent.run(["grok", "-e", inner, shell, join(REPO, "hook-grok.sh")], { env: { GROK_HOOK_EVENT: "pre_tool_use" } }).done), "pass");
   files.publish(files.line().replace("|grok|", "|claude|"));
   same(at("the mail of another program above is not grok's"), await call(), "pass");
   files.publish(`1|grok|abcd1234|${id}|3|${id}|1|DM:1,a\\033"b:2,+3|1|0\n`);

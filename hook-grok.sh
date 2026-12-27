@@ -15,7 +15,8 @@ for _ in 1 2 3 4; do                                           # the runner can 
   if pick "$S/$p".*.state && [ "$RT" = grok ]; then HAVE=1; K="$S/$p"; break; fi
   set -- "$_CCT/pidmaps/grok_${p}_"*
   if [ -f "$1" ]; then old "$@" && NEW=1; break; fi
-  up || break
+  set -- $(ps -o ppid= -o comm= -p "$p" 2>/dev/null)           # stops at grok itself: what is above belongs to somebody else
+  if [ "${2##*/}" = grok ] || [ "${1:-0}" -le 1 ]; then break; fi; p=$1
 done
 if [ -n "$HAVE" ]; then
   [ -n "$CHECK" ] && pass
