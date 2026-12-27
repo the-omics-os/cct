@@ -2,8 +2,9 @@
 
 ## 0.3.0
 
-Update and rollback: [docs/UPGRADE-0.3.md](docs/UPGRADE-0.3.md). One-time cost: the tool list and instructions
-changed, so expect one full prompt-cache miss at the first request of each resumed session.
+Update and rollback: [docs/UPGRADE-0.3.md](docs/UPGRADE-0.3.md). The tool list and
+instructions changed. Resumed sessions of Claude Code 2.1.358 and Codex 0.177.4 kept their prompt cache when measured;
+os has one prompt-cache miss at the first request of each resumed session.
 
 ### Added
 
