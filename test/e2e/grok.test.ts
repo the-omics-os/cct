@@ -91,6 +91,15 @@ const cases: Record<string, () => Promise<void>> = {
     const live = await row(agent);
     check("  the status line shows wake on", live.endsWith("· wake on"), live);
 
+    await surface.send(sender, agent.id, `tok-${++n}-end`, { urgency: "next" });
+    await known(agent, 1);
+    await sleep(1_500);
+    same("urgency next, idle: no line", a.wakes.length, 1);
+    await a.prompt("work");
+    same("  the next call tells it", (await a.tool("run_terminal_command")).context, "CCT: 1 unread message(s) (DM:1). Read them with cct_check_messages, then go on.");
+    await surface.check(agent);
+    await a.stop();
+
     // Two in a second while it works: the first call has them before the monitor speaks.
     await a.prompt("work");
     const first = await send(agent.id), second = await send(agent.id);
