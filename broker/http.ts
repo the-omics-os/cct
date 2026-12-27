@@ -188,7 +188,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       version: typeof version === "string" ? version.slice(0, 40) : null,
       res,
     };
-    const route = Object.hasOwn(routes, key) ? routes[key] : undefined;
+    const route = routes[key];
     check(req, route, call);
     let body: Body = {};
     if (req.method === "POST") {
