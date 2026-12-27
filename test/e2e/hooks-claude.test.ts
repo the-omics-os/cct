@@ -1,6 +1,6 @@
 // test: fast
 // hook.sh: PreToolUse, UserPromptSubmit and Interrupt of Claude Code, as children of a host process named claude.
-import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { sandbox } from "../harness/sandbox.ts";
@@ -86,6 +86,17 @@ for (const shell of SHELLS) {
   files.publish();
   same(at("  with a living server beside it"), await hook(call()), refusal(3, "DM:1,billing:2"));
 
+  // Two living servers, for example while one is replaced: the newer file counts, whatever its name.
+  const second = files.path(`${process.ppid}.state`);
+  for (const [mine, other, want] of [[1e9, 2e9, refusal(1, "DM:9")], [2e9, 1e9, refusal(3, "DM:1,billing:2")]] as const) {
+    files.write("told", "");
+    writeFileSync(second, `1|claude|abcd1234|${id}|1|${id}|1|DM:9|0|0\n`);
+    utimesSync(files.state, mine, mine);
+    utimesSync(second, other, other);
+    same(at(`two living servers, the ${mine < other ? "second" : "first"} file is newer`), await hook(call()), want);
+  }
+  rmSync(second);
+
   // A program between Claude Code and the hook.
   files.write("told", "");
   const below = async (env: Record<string, string>) => saw(await agent.run(["/bin/sh", "-c", `"${shell}" "${agent.root}/hook.sh"; true`], { input: JSON.stringify(call()), env }).done);
@@ -123,6 +134,16 @@ for (const shell of SHELLS) {
       [saw(await full(agent, "hook.sh", call(), { shell })), saw(await full(agent, "hook.sh", call(), { shell })), saw(await full(agent, "hook.sh", input("UserPromptSubmit", { prompt: "x" }), { shell }))].join(), "pass,pass,pass");
   }
   same(at("  then space again"), await hook(call()), refusal(5, "DM:3,billing:2"));
+
+  // A session of 0.2.x whose PID was used before: the newer pidmap counts, whatever its name.
+  files.end();
+  for (const name of ["pidmaps", "flags"]) { rmSync(join(box.dir, name), { recursive: true, force: true }); mkdirSync(join(box.dir, name)); }
+  for (const [peer, count] of [["aaaa0000", 1], ["bbbb0000", 2]] as const) writeFileSync(join(box.dir, "flags", `${peer}.unread`), `${count}|DM:${count}|${Date.now()}`);
+  for (const [a, b, count] of [[1e9, 2e9, 2], [2e9, 1e9, 1]] as const) {
+    for (const [peer, time] of [["aaaa0000", a], ["bbbb0000", b]] as const) { const path = join(box.dir, "pidmaps", `${pid}_${peer}`); writeFileSync(path, `${peer}|name`); utimesSync(path, time, time); }
+    same(at(`two pidmaps of one PID, the ${count === 1 ? "first" : "second"} is newer`), await hook(call()), refusal(count, `DM:${count}`));
+  }
+  rmSync(join(box.dir, "pidmaps"), { recursive: true });
 }
 
 for (const event of ["PreToolUse", "UserPromptSubmit", "Interrupt"]) check(`fired/claude.${event}`, existsSync(join(box.dir, "fired", `claude.${event}`)));
@@ -130,7 +151,8 @@ const mark = join(box.dir, "fired/claude.PreToolUse");
 utimesSync(mark, 1e9, 1e9);
 await run(agent, "hook.sh", call());
 check("a later call renews its time", Date.now() - statSync(mark).mtimeMs < 5_000 && statSync(mark).size === 0);
-check("no event name of the input becomes a path", !(await run(agent, "hook.sh", input("../x"))).code && !existsSync(join(box.dir, "x")) && !existsSync(join(box.dir, "fired/claude.")));
+await run(agent, "hook.sh", input("Pre.Tool"));
+check("an event name with other signs than letters leaves no mark", !readdirSync(join(box.dir, "fired")).some((name) => name.includes("Pre.Tool")));
 const bareEnv = { CCT_DIR: join(box.root, "none") };
 same("no CCT folder: silent", saw(await run(agent, "hook.sh", call(), { env: bareEnv })), "pass");
 await box.close();

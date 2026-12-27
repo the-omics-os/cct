@@ -132,7 +132,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
   ["an API error while a waiter waits", async (t) => {
     const env = { CCT_WAIT_AGAIN: "1 1 1" };
     t.files.deliver({ id: 7 });
-    t.files.write("told", "7\n");
+    t.same("a message that nobody has told yet is no repetition", `${await t.ends("StopFailure", {}, env)} ${t.files.text("again")}`, `${wake(7)} undefined`);
     const w = await t.waiter("Stop", {}, env);
     t.same("the second one leaves", await t.ends("StopFailure", {}, env), QUIET);
     t.same("and the first repeats the message", await t.end(w), wake(7));
@@ -149,6 +149,20 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 7 });
     t.same("one wakes, the others are silent", (await Promise.all(all.map(async (w) => await t.end(w)))).sort().join("\n"), [QUIET, QUIET, wake(7)].join("\n"));
     t.same("no fifo is left", t.files.fifos.length, 0);
+  }],
+
+  ["another PID in the waiter file", async (t) => {
+    // Of two that start at the same moment both write it, and the later one stays.
+    const w = await t.waiter();
+    t.files.write("waiter", `${process.pid}\n`);
+    t.files.deliver({ id: 7 });
+    t.same("the earlier one leaves without a word", await t.end(w), QUIET);
+    const v = t.start(["--hook"], JSON.stringify(t.input("Stop")));
+    await until("it has seen the message", () => t.files.text("waiter") === String(v.pid));
+    await sleep(300);
+    t.files.write("waiter", `${process.pid}\n`);
+    t.same("also in the second after a message", await t.end(v), QUIET);
+    t.same("and notes nothing", t.files.text("told"), undefined);
   }],
 
   ["who is not woken", async (t) => {
