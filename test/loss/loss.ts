@@ -1,12 +1,14 @@
 // Random sends, checks, cancels, crashes and restarts; afterwards every accepted message must have reached every intended recipient.
 //
-//   node --import tsx test/loss/loss.ts [--seed=1 | --seeds=1-20] [--ops=250] [--only=send,check,cancel] [--runtimes=claude,claude,codex,grok] [--repo=v0.2.10]
+//   node --import tsx test/loss/loss.ts [--seed=1 | --seeds=1-20] [--ops=250] [--only=send,check,cancel] [--runtimes=claude,claude,codex,grok,os] [--repo=v0.2.10]
 //
 // One JSON line per seed; exit 1 if a rule below is broken. The same seed gives the same choices, not the same timing.
-// Actors: real servers under simulated programs (two of Claude Code, one of Codex, one of grok; --runtimes names others) and two peers
+// Actors: real servers under simulated programs (two of Claude Code, one each of Codex, grok and os; --runtimes names others) and two peers
 // without a server, `api` and `api-2`, all in one pool.
 // A recipient saw a message only if its token stood in an answer that the program accepted. An answer counts as read after the settle
 // time (CCT_TEST_SETTLE_MS, 5 s). If the program dropped it without a signal ("swallowed"), the agent can still find it with `history`.
+// os also gets messages from its extension, which writes them into the conversation: there each one may stand only once, and nothing that
+// stands there may change. A check can repeat such a message until the receipt of the extension counts.
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -14,6 +16,7 @@ import { claude, type Claude } from "../harness/claude-hooks.ts";
 import { codex } from "../harness/codex-host.ts";
 import { pidStart, REPO, until } from "../harness/env.ts";
 import { grok } from "../harness/grok-host.ts";
+import { Os, os } from "../harness/os-host.ts";
 import { type Agent, type Fate, sandbox } from "../harness/sandbox.ts";
 import { surface, tokens } from "../harness/surface.ts";
 import { exportRef } from "../harness/versions.ts";
@@ -32,7 +35,7 @@ const SETTLE = Number(process.env.CCT_TEST_SETTLE_MS || 5_000);
 
 const flag = (name: string) => process.argv.find((word) => word.startsWith(`--${name}=`))?.split("=")[1];
 const only = flag("only")?.split(",");
-const RUNTIMES = (flag("runtimes") ?? "claude,claude,codex,grok").split(",");
+const RUNTIMES = (flag("runtimes") ?? "claude,claude,codex,grok,os").split(",");
 const repo = flag("repo") ? existsSync(flag("repo")!) ? flag("repo")! : exportRef(flag("repo")!) : REPO;
 
 /** One agent or peer as the test sees it. */
@@ -56,12 +59,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const modern = (await box.post("/health", {}, { method: "GET" })).data?.protocol >= 2;
   const member = (id: string, name: string): Member => ({ id, name, seen: new Set(), shown: new Map(), pending: [] });
 
-  /** `claude`: this program alone gives a conversation another session ID. */
-  type Real = Member & { agent: Agent; claude?: Claude; keys: string[] };
+  /** `claude`: this program alone gives a conversation another session ID. `text`: the conversation of os as it was seen last. */
+  type Real = Member & { agent: Agent; claude?: Claude; os?: Os; text: string; keys: string[] };
   const reals: Real[] = [];
   for (const [i, runtime] of RUNTIMES.entries()) {
-    const key = `loss-${seed}-${i}`, session = await ({ claude, codex, grok } as const)[runtime as "claude"](box, key, { env }), { agent } = session;
-    reals.push({ ...member(agent.id, agent.id), agent, claude: runtime === "claude" ? session : undefined, keys: [key] });
+    const key = `loss-${seed}-${i}`, session = await ({ claude, codex, grok, os } as const)[runtime as "claude"](box, key, { env }), { agent } = session;
+    reals.push({ ...member(agent.id, agent.id), agent, claude: runtime === "claude" ? session : undefined, os: session instanceof Os ? session : undefined, text: "", keys: [key] });
   }
   type Passive = Member & { secret: string; on: boolean; register(): Promise<void> };
   const passives: Passive[] = [];
@@ -83,6 +86,8 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const counts: Partial<Record<Op | "swallow", number>> = {};
   const count = (op: Op | "swallow") => { counts[op] = (counts[op] ?? 0) + 1; };
   const sent = new Map<number, { to: Member[]; kind: "dm" | "pool"; stored: boolean }>();
+  const fed = new Map<Member, Set<number>>();   // What the extension of os has written into conversations.
+  let conversations = 0;                        // of os, in which a message stood twice or a text was changed
   let numbers = 0, refused = 0, unknown = 0, unmarkedRepeats = 0, repeats = 0, identity = 0, brokerBack = -Infinity;
   const trail: string[] = [];   // Goes into <root>/trace when a rule is broken.
   const kind = { dm: 0, pool: 0 }, swallowedOnly = new Set<string>();
@@ -96,6 +101,16 @@ async function run(seed: number, ops: number): Promise<boolean> {
       if (!times) continue;
       repeats++;
       if (marks && !answer.markedRepeat.includes(n)) { unmarkedRepeats++; trail.push(`${to.name} unmarked repeat ${n}`); }
+    }
+  }
+  /** What the model of os has read since the last look. */
+  function overhear(): void {
+    for (const to of reals) for (const { text } of to.os?.requests.splice(0) ?? []) {
+      const found = tokens(text);
+      if (!text.startsWith(to.text) || new Set(found).size !== found.length) { conversations++; trail.push(`${to.name} conversation ${found}`); }
+      to.text = text;
+      if (!fed.has(to)) fed.set(to, new Set());
+      for (const n of found) { to.seen.add(n); fed.get(to)!.add(n); }
     }
   }
   /** The server has recorded this answer as read. After the end of a broker it needs a moment more to repeat its request. */
@@ -164,6 +179,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
   }
   async function start(real: Real): Promise<void> {
     if (real.claude) await real.claude.resume(real.agent.host.alive ? undefined : pick(real.keys));
+    else if (real.os && !real.agent.host.alive) {
+      // This program also has to load the extension again, and it knows nothing of the earlier conversation.
+      overhear();
+      Object.assign(real, { os: await os(box, real.keys[0], { env }), text: "" });
+      real.agent = real.os.agent;
+    }
     else { await real.agent.start(); await real.agent.identify(); }
     if (real.agent.id !== real.id) identity++;
     await recall(real);
@@ -211,6 +232,10 @@ async function run(seed: number, ops: number): Promise<boolean> {
     const op = possible.find((name) => (r -= OPS[name]) < 0)!;
     if (await act[op]() !== false) count(op);
     for (const real of up()) await recall(real);
+    overhear();
+    // Its extension also gives messages to a run that the user starts.
+    const user = random() < 0.1 ? pick(up().filter((real) => real.os)) : undefined;
+    if (user) { user.os!.model({ stopReason: pick(["stop", "toolUse"]) }); user.os!.prompt("work"); }
   }
 
   // ---- The end: everybody comes back and reads three times ----
@@ -222,25 +247,26 @@ async function run(seed: number, ops: number): Promise<boolean> {
     for (const real of reals) { const answer = await surface.check(real.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); }
     for (const peer of passives) await passiveRead(peer);
   }
+  overhear();
 
   let accepted = 0, deliveries = 0, lost = 0, misdelivered = 0;
   for (const [n, record] of sent) {
     if (record.stored) accepted++;
     for (const to of record.stored ? record.to : []) { deliveries++; if (!to.seen.has(n)) { lost++; kind[record.kind]++; } }
   }
-  for (const to of everyone) for (const n of to.shown.keys()) if (!sent.get(n)?.to.includes(to)) misdelivered++;
+  for (const to of everyone) for (const n of new Set([...to.shown.keys(), ...fed.get(to) ?? []])) if (!sent.get(n)?.to.includes(to)) misdelivered++;
   const most = Math.max(0, ...everyone.flatMap((to) => [...to.shown.values()]));
   const faultless = !Object.keys(counts).some((op) => !["send", "check", "read"].includes(op));
   const broken = [
     lost && "lost", misdelivered && "misdelivered", refused && "refused", unmarkedRepeats && "unmarkedRepeats", identity && "identity",
-    most > 3 && "shown more than three times", faultless && repeats && "repeats without a fault",
+    most > 3 && "shown more than three times", conversations && "os conversation", faultless && repeats && "repeats without a fault",
   ].filter(Boolean);
   if (broken.length) writeFileSync(join(box.root, "trace"), trail.join("\n") + "\n");
   let left = "";
   await box.close({ keep: broken.length > 0 }).catch((error) => { left = (error as Error).message; });
   console.log(JSON.stringify({
     seed, ops, accepted, deliveries, lost, lostKind: kind, swallowedHistoryOnly: swallowedOnly.size, repeats, unmarkedRepeats, misdelivered, refused, unknown,
-    identity, most, counts, seconds: Number(((performance.now() - began) / 1000).toFixed(1)), broken: left ? [...broken, left] : broken,
+    identity, most, fed: [...fed.values()].reduce((sum, { size }) => sum + size, 0), conversations, counts, seconds: Number(((performance.now() - began) / 1000).toFixed(1)), broken: left ? [...broken, left] : broken,
   }));
   if (broken.length || left) console.error(`FAIL loss seed ${seed}: ${[...broken, left].filter(Boolean).join(", ")}`);
   return !broken.length && !left;

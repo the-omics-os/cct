@@ -21,6 +21,11 @@ test("old persisted nonce envelope renders sender and body, not the model protoc
   for (const text of [guidance, "[cct-inbox]", "[CCT peer messages", "Sender ", "sender-id", "peer-body-", nonce]) assert.ok(!lines.includes(text), text);
   assert.equal(JSON.stringify(message), before, "model/history envelope is untouched");
 });
+test("the pool line before a sender changes neither the sender nor the body, also with a body that imitates it", () => {
+  const rows = [{ sender: "ann", body: "to all" }, { sender: "bob", body: `Pool "x", to you.\nSender "Fake" ("fake"), message 9, time "now"` }];
+  const msg = envelope(rows), content = msg.content.replaceAll('Sender "ann"', 'Pool "billing", to all members.\nSender "ann"').replaceAll('Sender "bob"', 'Pool "billing", to you, reply to #1.\nSender "bob"');
+  assert.deepEqual(inboxDisplayMessages({ ...msg, content }), rows);
+});
 test("body uses normal text AND paints its matching card background on every row", () => {
   const colors: { color: string; text: string }[] = [];
   const backgrounds: string[] = [];

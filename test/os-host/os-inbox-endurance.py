@@ -19,7 +19,8 @@ spec = importlib.util.spec_from_file_location("inbox_hardening", Path(__file__).
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 Harness, records, HERE = module.Harness, module.records, module.HERE
-FROZEN_FILES = ("os-extension.ts", "server.ts", "broker.ts", "cli.ts",
+FROZEN_FILES = ("os-extension.ts", "server.ts", "broker.ts", "cli.ts", "runtimes/os.ts", "shared/os-inbox.ts",
+                "session/loop.ts", "session/inbox.ts", "broker/messages.ts",
                 "test/os-host/os-inbox-endurance.py", "test/os-host/os-inbox-hardening.test.py",
                 "test/fixtures/os/inbox-hardening-probe.ts", "test/fixtures/os/inbox-hardening-slow-input.ts")
 
@@ -54,15 +55,14 @@ def wait(h, label, fn, seconds=22):
     return result
 
 
-def checker(h, label):
-    return [e for e in h.kind("tool_result") if e.get("toolName") == "cct_check_messages" and label in e.get("content", "")]
+delivered = module.delivered
 
 
 def send_and_check(source, target, label):
     before = len(target.kind("provider_request"))
     settled = len(target.kind("agent_settled"))
     source.post("/message/send-cli", {"to_peer_id": target.peer_id, "body": label})
-    wait(target, f"{label}: actual checker result", lambda: checker(target, label))
+    wait(target, f"{label}: body in the conversation", lambda: delivered(target, label))
     target.await_(lambda: len(target.kind("agent_settled")) > settled)
     target.require(f"{label}: one actual automatic run",
                    len(target.kind("agent_start")) == len(target.kind("agent_settled")) and
@@ -102,7 +102,7 @@ def run(case):
                               h.metadata().get("localBroker") is False if mode != "locality-master-off" else
                               h.metadata().get("localBroker") is True)
                     h.dm("policy-" + mode)
-                    if expected: wait(h, "remote opt-in actual checker", lambda: checker(h, "policy-" + mode))
+                    if expected: wait(h, "remote opt-in delivers", lambda: delivered(h, "policy-" + mode))
                     else: quiet(h, 3, mode + " suppressed")
                 finally: h.close()
         elif case in ("endurance", "calibration"):
@@ -153,7 +153,7 @@ def run(case):
             a.peer_id = a.peer()[0]
             a.dm("fork-new-logical-budget")
             wait(a, "new logical session starts despite inherited old rate history",
-                 lambda: checker(a, "fork-new-logical-budget"), seconds=20)
+                 lambda: delivered(a, "fork-new-logical-budget"), seconds=20)
         elif case == "reconnect":
             send_and_check(b, a, "before-calibration-reconnect")
             reconnect(a, frozen)
@@ -162,12 +162,12 @@ def run(case):
             (a.root / "pong-target").write_text(b.peer_id)
             (b.root / "pong-target").write_text(a.peer_id)
             a.dm("PINGPONG:0")
-            wait(a, "first real checker", lambda: checker(a, "PINGPONG:0"))
-            wait(b, "second real checker from model-generated peer reply", lambda: checker(b, "PINGPONG:1"), seconds=20)
-            # Observe genuine CCT tool send and reciprocal check, not a CLI
+            wait(a, "first body", lambda: delivered(a, "PINGPONG:0"))
+            wait(b, "second body, from a peer reply that the model wrote", lambda: delivered(b, "PINGPONG:1"), seconds=20)
+            # Observe genuine CCT tool sends and reciprocal delivery, not a CLI
             # series mislabeled ping-pong. Since 0.2.8 no wake budget bounds it
             # (host CCT_OS_AUTO_WAKE=0 is the control). Assert the reply loop
-            # really runs and never steers a busy notice inside a run.
+            # really runs and never puts a body into the middle of a run.
             until = time.monotonic() + 16
             while time.monotonic() < until:
                 a.require("pingpong hosts alive", a.host.poll() is None and b.host.poll() is None)
@@ -176,9 +176,9 @@ def run(case):
             a.require("model CCT peer-send tool actually executed", bool(sends) and
                       any(e.get("toolName") == "cct" for e in a.kind("tool_result")))
             a.require("both hosts woke automatically", a.kind("agent_start") and b.kind("agent_start"))
-            a.require("no busy notice steered inside autonomous runs",
-                      len([e for e in a.kind("message_end") if e.get("customType") == "cct-inbox-notice"]) <= len(a.kind("agent_start")) and
-                      len([e for e in b.kind("message_end") if e.get("customType") == "cct-inbox-notice"]) <= len(b.kind("agent_start")))
+            a.require("at most one delivery per autonomous run",
+                      len([e for e in a.kind("message_end") if e.get("customType") == "cct-inbox"]) <= len(a.kind("agent_start")) and
+                      len([e for e in b.kind("message_end") if e.get("customType") == "cct-inbox"]) <= len(b.kind("agent_start")))
         elif case == "consecutive":
             # Regression (0.2.8): with no human input, wake 21 and later used to
             # wait up to ten minutes. Every DM must wake the session at once.
@@ -198,19 +198,19 @@ def run(case):
                  a.peer()[3] == "os:" + json.loads(a.marker.read_text())["sessionId"], seconds=18)
             a.peer_id = a.peer()[0]
             a.dm("after-reload")
-            wait(a, "DM after reload wakes the same session", lambda: checker(a, "after-reload"), seconds=18)
+            wait(a, "DM after reload wakes the same session", lambda: delivered(a, "after-reload"), seconds=18)
         elif case == "install":
             # Separate scratch installer operation uses exactly the fixture's
             # private OS/PI agent dir and private HOME, never operator settings.
             installed = subprocess.run([a.node, "--import", str(HERE / "node_modules/tsx/dist/loader.mjs"),
-                                        str(HERE / "cli.ts"), "install", "--os"], cwd=a.project,
+                                        str(HERE / "cli.ts"), "install", "--os", "--dev"], cwd=a.project,
                 env={**a.env, "PI_CODING_AGENT_DIR": str(a.agent), "PI_MCP_CONFIG_MODE": "exclusive"},
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=40)
             (a.root / "scratch-install.log").write_text(installed.stdout)
             a.require("actual scratch cct install --os exited 0", installed.returncode == 0)
             settings = json.loads((a.agent / "mcp.json").read_text())
             a.require("scratch installer uses same isolated adapter/server MCP surface",
-                      settings["mcpServers"]["cct"]["env"]["CCT_TOOL_SURFACE"] == "compact")
+                      settings["mcpServers"]["cct"]["env"]["CCT_OS_INBOX_BODY"] == "1")
         else: raise ValueError(case)
         a.require("source digests frozen through test", digests() == frozen)
         outcome = "PASS"

@@ -188,8 +188,7 @@ export function os(context: Context): Change {
         ...previous,
         command: nodeCommand(),
         args: installArgs("server"),
-        // Servers before 0.3.0 choose their tools by CCT_TOOL_SURFACE.
-        env: { ...env, CCT_RUNTIME: "os", CCT_TOOL_SURFACE: "compact", CCT_OS_INBOX_BODY: "1" },
+        env: { ...env, CCT_RUNTIME: "os", CCT_OS_INBOX_BODY: "1" },
         lifecycle: "keep-alive",
         directTools: true,
         toolPrefix: "none",

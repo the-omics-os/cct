@@ -21,6 +21,7 @@ const KINDS: Record<string, { o: AgentOptions; wake?: boolean; limit: number }> 
   "claude-without-wake": { o: { runtime: "claude" }, limit: 3_200 },
   "codex": { o: { runtime: "codex" }, limit: 3_200 },
   "grok": { o: { runtime: "grok" }, limit: 3_200 },
+  "os": { o: { runtime: "os" }, limit: 2_700 },
 };
 const bytes = (a: Agent) => JSON.stringify([a.instructions, a.tools]);
 /** The command of the grok monitor names the folder of the package, or its link in CCT_DIR. */

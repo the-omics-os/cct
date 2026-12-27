@@ -21,7 +21,7 @@ import socket
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", PORT))
 WORK=Path(tempfile.mkdtemp(prefix="cct-os-live-"))
-CCT=WORK/"cct";CCT.mkdir()
+CCT=WORK/"cct";CCT.mkdir(mode=0o700);(CCT/"config.json").write_text('{"strict": false}')
 URL=f"http://127.0.0.1:{PORT}"
 BASE={"PATH":str(Path(NODE).parent)+":/usr/bin:/bin","CCT_DIR":str(CCT),"CCT_PORT":str(PORT),"CCT_BROKER":URL,"PI_OFFLINE":"1","AWS_EC2_METADATA_DISABLED":"true"}
 sessions=[];checks=[]
@@ -65,7 +65,7 @@ class Session:
         extensions=[extension,str(ADAPTER),str(ROOT/"probe.ts")]
         if variant=="reverse":extensions=[str(ADAPTER),extension,str(ROOT/"probe.ts")]
         (self.agent/"settings.json").write_text(json.dumps({"extensions":extensions,"defaultProvider":"cct-probe","defaultModel":"local","compaction":{"enabled":False},"retry":{"enabled":False}}))
-        (self.agent/"mcp.json").write_text(json.dumps({"mcpServers":{"cct":{"command":NODE,"args":["--import",str(REPO/"node_modules/tsx/dist/loader.mjs"),str(REPO/"server.ts")],"env":{"CCT_RUNTIME":"os"},"lifecycle":"keep-alive","directTools":True,"toolPrefix":"none","debug":True}}}))
+        (self.agent/"mcp.json").write_text(json.dumps({"mcpServers":{"cct":{"command":NODE,"args":["--import",str(REPO/"node_modules/tsx/dist/loader.mjs"),str(REPO/"server.ts")],"env":{"CCT_RUNTIME":"os","CCT_OS_INBOX_BODY":"1"},"lifecycle":"keep-alive","directTools":True,"toolPrefix":"none","debug":True}}}))
         env={**BASE,"HOME":str(self.home),"TMPDIR":str(self.dir),"TERM":"dumb","OS_CODING_AGENT_DIR":str(self.agent),"PI_CODING_AGENT_DIR":str(self.agent),"PI_MCP_CONFIG_MODE":"exclusive","PROBE_ROOT":str(ROOT),"PROBE_LOG":str(self.log),"PROBE_MARKER":str(self.marker)}
         self.handles=[self.rpc.open("w"),self.err.open("w")]
         args=[OS_BIN,"--mode","rpc","--provider","cct-probe","--model","local"]
@@ -95,7 +95,7 @@ class Session:
         return sql("select id,name,runtime,session_key,host_pid,pid,cwd,status from peers where host_pid=? and status='active'",(self.p.pid,))
     def ready(self):
         wait(lambda:self.log.exists() and any(e.get("kind")=="tools" and "cct_check_messages" in e.get("active",[]) for e in map(json.loads,self.log.read_text().splitlines())))
-        result=self.tool("cct_whoami",{})
+        result=self.tool("cct",{"action":"status"})
         assert not result.get("isError"),result
         return wait(self.peer)[0]
     def stop(self):
@@ -121,29 +121,28 @@ try:
     fixtureOut=(WORK/"fixture-rpc.log").open("w");fixtureErr=(WORK/"fixture.log").open("w")
     fixture=subprocess.Popen([NODE,"--import",str(REPO/"node_modules/tsx/dist/loader.mjs"),str(REPO/"server.ts")],cwd=WORK,env=fixtureEnv,stdin=subprocess.PIPE,stdout=fixtureOut,stderr=fixtureErr,text=True)
     recipient=wait(lambda:sql("select id,secret from peers where name='os-test-recipient' and status='active'"))[0]
-    def incoming():
-        assert post("/message/send",{"peer_id":recipient["id"],"peer_secret":recipient["secret"],"to_peer_id":pid,"body":"synthetic acceptance message"})["ok"]
-        wait(lambda:count(pid)>0)
-    incoming()
-    # The real extension sends a custom message to the model; it never rejects
-    # the ordinary tool. This provider observes the notice but does not auto-check.
+    def incoming(body):
+        assert post("/message/send",{"peer_id":recipient["id"],"peer_secret":recipient["secret"],"to_peer_id":pid,"body":body})["ok"]
+    incoming("synthetic acceptance message")
+    # The real extension puts the body into the conversation and starts a run; the
+    # message counts as read once the model has answered.
     def observations():
         return [json.loads(line) for line in main.log.read_text().splitlines()] if main.log.exists() else []
+    def deliveries(body):
+        return [e for e in observations() if e.get("kind")=="custom_message" and e.get("customType")=="cct-inbox" and body in str(e.get("content"))]
     wait(lambda:any(e.get("kind")=="provider_input" and e.get("noticeCount",0)>0 and
-                    "[CCT peer inbox notice]" in str(e.get("noticeText")) for e in observations()))
-    wait(lambda:any(e.get("kind")=="custom_message" and e.get("customType")=="cct-inbox-notice" for e in observations()))
-    notice_events=[e for e in observations() if e.get("kind")=="custom_message" and e.get("customType")=="cct-inbox-notice"]
-    check("row2 one custom notice for outstanding DM",len(notice_events)==1)
-    sentinel=main.cwd/"ordinary-ran"
-    result=main.tool("bash",{"command":f"touch '{sentinel}'"})
-    check("row2 model-visible custom notice, unread ordinary tool runs",not result.get("isError") and sentinel.exists() and count(pid)>0)
+                    "synthetic acceptance message" in str(e.get("noticeText")) for e in observations()))
+    check("row2 the body stands in the conversation once",len(deliveries("synthetic acceptance message"))==1)
+    wait(lambda:sql("select read_at from message_recipients where peer_id=? and read_at is not null",(pid,)))
+    wait(lambda:count(pid)==0)
+    check("row3 the answer of the model clears the flag",True)
     checked=main.tool("cct_check_messages",{})
-    check("row3 checker returns DM body",not checked.get("isError") and "synthetic acceptance message" in messageText(checked))
-    check("row3 read clears flag",count(pid)==0)
+    check("row3 a check does not repeat it",not checked.get("isError") and "synthetic acceptance message" not in messageText(checked))
+    sentinel=main.cwd/"ordinary-ran"
     result=main.tool("bash",{"command":f"touch '{sentinel}'"})
     check("row4 next ordinary tool runs",not result.get("isError") and sentinel.exists())
     before=count(recipient["id"])
-    main.tool("cct_send_message",{"to":"os-test-recipient","message":"synthetic MCP outbound"})
+    main.tool("cct",{"action":"send","to":"os-test-recipient","message":"synthetic MCP outbound"})
     wait(lambda:count(recipient["id"])>before)
     check("row5 MCP outbound increments recipient flag",True)
     before=count(recipient["id"])
@@ -151,17 +150,16 @@ try:
     check("row5 CLI command succeeded",not result.get("isError"))
     wait(lambda:count(recipient["id"])>before)
     check("row5 CLI outbound increments recipient flag",True)
-    incoming()
-    check("second DM remains visible after a deferred-ack read",count(pid)>0)
-    mapping=CCT/"pidmaps"/("os_"+main.sid);saved=mapping.read_bytes();mapping.unlink()
+    mapping=CCT/"pidmaps"/("os_"+main.sid);mapping.unlink()
     result=main.tool("bash",{"command":"true"})
-    check("row6 missing pidmap fails open and diagnoses",not result.get("isError") and "pidmap unavailable" in main.err.read_text())
-    mapping.write_bytes(saved)
+    check("row6 without a pidmap ordinary tools run",not result.get("isError"))
+    wait(mapping.exists)
+    check("row6 the server writes the pidmap again",mapping.read_text().startswith(pid+"|"))
     main.command("/probe-disable-cct")
-    result=main.tool("bash",{"command":"true"})
-    check("row10 unavailable direct tool fails open without ack",not result.get("isError") and count(pid)>0)
-    main.command("/probe-enable-cct");second_check=main.tool("cct_check_messages",{})
-    check("second DM survives deferred-ack read",not second_check.get("isError") and "synthetic acceptance message" in messageText(second_check))
+    incoming("second acceptance message")
+    wait(lambda:deliveries("second acceptance message"))
+    check("row10 a body arrives also while the direct tools are hidden",len(deliveries("second acceptance message"))==1)
+    main.command("/probe-enable-cct")
     # Start real wall-clock idle interval now; other cases run independently.
     idleStart=time.monotonic();idleWall=time.time()
     initialCalls=sum(1 for e in map(json.loads,main.log.read_text().splitlines()) if e["kind"]=="tool_call")
@@ -170,8 +168,8 @@ try:
     for variant in ["reverse","delayed","missing"]:
         s=Session(variant,variant);r=s.ready()
         if variant=="reverse":check("row11 reversed order retains marker identity",r["session_key"]=="os:"+s.sid)
-        else:
-            check("row11/12 "+variant+" fallback remains callable",r["session_key"].startswith("os-host:") and "source=fallback" in s.err.read_text())
+        elif variant=="delayed":check("row11 a marker that comes 5 s late still gives the session its identity",r["session_key"]=="os:"+s.sid)
+        else:check("row12 without a marker the tools work with an identity for this process",r["session_key"].startswith("once:"))
         s.stop()
     resume=Session("resume-first");r=resume.ready();original=(r["id"],r["name"]);sessionFile=resume.meta["sessionFile"];agent=resume.agent
     oldpid=r["pid"];os.kill(oldpid,15)

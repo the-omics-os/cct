@@ -7,7 +7,7 @@ chmod 700 "$root"
 export CCT_ENDURANCE_RECEIPT="$root"
 python3 - "$root" <<'PY'
 import hashlib,json,pathlib,sys,time
-p=pathlib.Path(sys.argv[1]); names=['os-extension.ts','server.ts','broker.ts','cli.ts','test/os-host/os-inbox-endurance.py','test/os-host/os-inbox-hardening.test.py','test/fixtures/os/inbox-hardening-probe.ts','test/fixtures/os/inbox-hardening-slow-input.ts']
+p=pathlib.Path(sys.argv[1]); names=['os-extension.ts','server.ts','broker.ts','cli.ts','runtimes/os.ts','shared/os-inbox.ts','session/loop.ts','session/inbox.ts','broker/messages.ts','test/os-host/os-inbox-endurance.py','test/os-host/os-inbox-hardening.test.py','test/fixtures/os/inbox-hardening-probe.ts','test/fixtures/os/inbox-hardening-slow-input.ts']
 (p/'launch.json').write_text(json.dumps({'started':time.time(),'source_sha256':{name:hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in names}},indent=2))
 PY
 printf 'RECEIPT %s\n' "$root"

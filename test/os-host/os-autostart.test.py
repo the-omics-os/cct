@@ -30,6 +30,7 @@ with socket.socket() as probe:
 WORK = Path(tempfile.mkdtemp(prefix="cct-autostart-"))
 CCT = WORK / "cct"
 CCT.mkdir(mode=0o700)
+(CCT / "config.json").write_text('{"strict": false}')
 URL = f"http://127.0.0.1:{PORT}"
 LOADER = str(REPO / "node_modules/tsx/dist/loader.mjs")
 BASE = {"PATH": f"{Path(NODE).parent}:/usr/bin:/bin", "CCT_DIR": str(CCT),
@@ -100,9 +101,9 @@ class Session:
         }))
         (self.agent / "mcp.json").write_text(json.dumps({"mcpServers": {"cct": {
             "command": NODE, "args": ["--import", LOADER, str(LAUNCHER)],
-            # Same env `cct install --os` writes (AGENTS.md "Required CCT adapter settings").
+            # Same env `cct install --os` writes.
             # The footer's `inbox` state depends on the body feed, so omitting it reports stale.
-            "env": {"CCT_RUNTIME": "os", "CCT_TOOL_SURFACE": "compact", "CCT_OS_INBOX_BODY": "1"},
+            "env": {"CCT_RUNTIME": "os", "CCT_OS_INBOX_BODY": "1"},
             "lifecycle": lifecycle,
             "directTools": True, "toolPrefix": "none", "debug": True,
         }}}))
@@ -211,6 +212,21 @@ def start_broker():
     return process
 
 
+def stop_broker(process):
+    # A session may have started the broker again by itself, and that one outlives this test's own.
+    pids = {process.pid} if process.poll() is None else set()
+    try:
+        pids.add(json.loads((CCT / "broker.json").read_text())["pid"])
+    except (OSError, ValueError):
+        pass
+    for pid in pids:
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pass
+    process.wait(timeout=10)
+
+
 broker = start_broker()
 try:
     for order in ["adapter-first", "marker-first"]:
@@ -304,7 +320,6 @@ try:
 finally:
     for session in sessions:
         session.stop()
-    broker.terminate()
-    broker.wait(timeout=10)
+    stop_broker(broker)
     broker_log.close()
     print("EVIDENCE " + str(WORK), flush=True)

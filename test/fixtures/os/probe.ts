@@ -28,7 +28,7 @@ export default function (pi: any) {
       const providerContextBytes = Buffer.byteLength(JSON.stringify({messages:context.messages}));
       const notices = context.messages.filter((m:any)=>{
         const value=typeof m.content==="string"?m.content:m.content?.filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n") ?? "";
-        return value.includes("[CCT peer inbox notice]");
+        return value.includes("[CCT peer messages");
       });
       const lastNotice=notices.at(-1);
       const noticeText=typeof lastNotice?.content==="string"?lastNotice.content:lastNotice?.content?.filter((c:any)=>c.type==="text").map((c:any)=>c.text).join("\n") ?? null;

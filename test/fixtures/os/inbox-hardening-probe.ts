@@ -57,7 +57,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("message_end", e => {
     if (e.message.role === "custom" || e.message.role === "toolResult")
       log("message_end", { role: e.message.role, customType: e.message.customType,
-        toolName: e.message.toolName, content: text(e.message).slice(0, 600) });
+        toolName: e.message.toolName, content: text(e.message).slice(0, 4_000) });
   });
   pi.on("tool_call", e => log("tool_call", { toolName: e.toolName }));
   pi.on("tool_result", e => log("tool_result", { toolName: e.toolName,
@@ -74,7 +74,7 @@ export default function (pi: ExtensionAPI) {
     const output = fs.openSync(process.env.HARDENING_SIBLING_LOG!, "a");
     try {
       ownedSibling = spawn(process.execPath, ["--import", loader, server], {
-        env: { ...process.env, CCT_RUNTIME: "os", CCT_TOOL_SURFACE: "compact" },
+        env: { ...process.env, CCT_RUNTIME: "os", CCT_OS_INBOX_BODY: "1" },
         stdio: ["pipe", output, output],
       });
       ownedSibling.on("error", error => log("owner_sibling_error", { error: String(error) }));
@@ -113,23 +113,19 @@ export default function (pi: ExtensionAPI) {
     streamSimple(model: any, context: any) {
       const last = context.messages.at(-1);
       const messages = context.messages.map((m: any) => text(m));
-      const notice = messages.some((s: string) => s.includes("[CCT peer inbox notice]"));
-      const latestNoticeIndex = context.messages.findLastIndex((m: any) => m.role === "user" && text(m).includes("[CCT peer inbox notice]"));
-      const checked = context.messages.some((m: any, i: number) => i > latestNoticeIndex &&
-        m.role === "toolResult" && m.toolName === "cct_check_messages");
+      const delivered = messages.some((s: string) => s.includes("[CCT peer messages"));
       const hold = last?.role === "user" && text(last) === "HOLD";
-      const lastCheck = context.messages.findLast((m: any) => m.role === "toolResult" && m.toolName === "cct_check_messages");
-      const pong = /\[DM\][^\n]*PINGPONG:(\d+)/.exec(text(lastCheck));
-      const alreadySent = context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct") >
-        context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct_check_messages");
+      const lastPing = messages.findLastIndex((s: string) => /^PINGPONG:\d+\n<\/peer-body-/m.test(s));
+      const pong = [...(messages[lastPing] ?? "").matchAll(/^PINGPONG:(\d+)\n<\/peer-body-/gm)].at(-1);
+      const alreadySent = context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct") > lastPing;
       const pongTarget = process.env.HARDENING_PONG_TARGET_FILE && fs.existsSync(process.env.HARDENING_PONG_TARGET_FILE)
         ? fs.readFileSync(process.env.HARDENING_PONG_TARGET_FILE, "utf8").trim() : "";
-      const pongSend = lastCheck && !alreadySent && pong && pongTarget && Number(pong[1]) < 24;
-      const name = hold ? "hardening_hold" : pongSend ? "cct" : notice && !checked && last?.role !== "toolResult" ? "cct_check_messages" : undefined;
+      const pongSend = pong && !alreadySent && pongTarget && Number(pong[1]) < 24;
+      const name = hold ? "hardening_hold" : pongSend ? "cct" : undefined;
       const args = pongSend ? { action: "send", to: pongTarget, message: `PINGPONG:${Number(pong[1]) + 1}` } : {};
       if (pongSend) log("pong_send", { target: pongTarget, n: Number(pong[1]) + 1 });
       const seq = ++request;
-      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), notice, checked, tool: name });
+      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), delivered, tool: name });
       const stream = createAssistantMessageEventStream();
       const content: any[] = name ? [{ type: "toolCall", id: `hardening-${seq}`, name, arguments: args }] :
         [{ type: "text", text: "Synthetic response" }];
@@ -139,10 +135,7 @@ export default function (pi: ExtensionAPI) {
         stopReason: name ? "toolUse" : "stop", timestamp: Date.now() };
       const emit = () => { stream.push({ type: "start", partial: output });
         stream.push({ type: "done", reason: output.stopReason, message: output }); stream.end(); };
-      if (notice && process.env.HARDENING_DELAY_NOTICE === "1" && !checked) {
-        log("notice_provider_held", { seq });
-        setTimeout(emit, 11000);
-      } else queueMicrotask(emit);
+      queueMicrotask(emit);
       return stream;
     },
   });

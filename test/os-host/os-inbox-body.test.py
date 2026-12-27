@@ -55,6 +55,8 @@ class Harness:
         self.control = self.root / "control"
         for directory in (self.agent, self.project, self.cct, self.control):
             directory.mkdir(parents=True, mode=0o700)
+        # The harness calls the broker without a token, which a new folder would refuse.
+        (self.cct / "config.json").write_text('{"strict": false}')
         self.host = self.broker = None
         self.handles = []
         self.checks = []
@@ -242,7 +244,7 @@ class Harness:
             "extensions": extensions, "packages": []}))
         (self.agent / "mcp.json").write_text(json.dumps({"mcpServers": {"cct": {
             "command": node, "args": ["--import", str(loader), str(RUNTIME / "server.ts")],
-            "env": {"CCT_RUNTIME": "os", "CCT_TOOL_SURFACE": "compact", "CCT_OS_INBOX_BODY": "1"},
+            "env": {"CCT_RUNTIME": "os", "CCT_OS_INBOX_BODY": "1"},
             "lifecycle": "keep-alive", "directTools": True, "toolPrefix": "none", "debug": True}}}))
         cmd = [str(os_bin), "--mode", "rpc", "--provider", "inbox-body-local", "--model", "local",
                "--no-builtin-tools", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--offline"]
@@ -250,7 +252,7 @@ class Harness:
                     "version": json_file(os_bin.parents[2] / "package.json")["version"],
                     "adapter_source": str(adapter), "adapter_loaded": str(loaded), "extensions": extensions,
                     "source_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                                      (adapter, RUNTIME / "server.ts", RUNTIME / "broker.ts", extension, FIXTURE)},
+                                      (adapter, RUNTIME / "server.ts", RUNTIME / "runtimes/os.ts", RUNTIME / "broker.ts", extension, FIXTURE)},
                     "invocation": cmd, "env_keys": sorted(env), "broker_url": self.url,
                     "external_inference": False, "quiet_seconds": self.args.quiet_seconds}
         (self.root / "manifest.json").write_text(json.dumps(manifest, indent=2))
