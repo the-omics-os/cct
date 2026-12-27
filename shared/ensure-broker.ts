@@ -67,7 +67,7 @@ export async function startBroker(env: NodeJS.ProcessEnv, client = new BrokerCli
   let failed = "";
   child.once("error", (error) => { failed = error.message; });
   // Exit 3 (port taken) and 4 (lock held) mean that another broker won; only 1 is a failed start.
-  child.once("exit", (code) => { if (code === 1) failed = brokerErrorTail(); });
+  child.once("exit", (code) => { if (code === 1) failed = brokerErrorTail() || "the broker exited with code 1"; });
   for (const end = Date.now() + START_MS; Date.now() < end;) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     const probe = await probeBroker(client);

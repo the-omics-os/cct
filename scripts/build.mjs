@@ -24,7 +24,7 @@ const { metafile } = await build({
 // A source file may carry a shebang for tsx; the bundle has to name node.
 for (const file of Object.keys(metafile.outputs)) {
   const path = join(root, file);
-  const code = readFileSync(path, "utf8").replace(/^#!.*\n/gm, "");
+  const code = readFileSync(path, "utf8").replace(/^(#!.*\n)+/, "");
   writeFileSync(path, `#!/usr/bin/env node\n${code}`, { mode: 0o755 });
 }
 

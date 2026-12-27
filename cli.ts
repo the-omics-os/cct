@@ -1,3 +1,4 @@
+#!/usr/bin/env tsx
 // The `cct` command: reads the arguments and calls what is in ops/.
 import { broadcast, messages, peers, poolCreate, poolInvite, pools, send, services, status, whoami } from "./ops/commands.ts";
 import { configCommand } from "./ops/config.ts";

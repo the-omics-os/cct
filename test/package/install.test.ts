@@ -1,9 +1,10 @@
 // `cct install` and `uninstall` for Claude, Codex and grok, each in a private HOME. os has its own files.
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { REPO } from "../harness/env.ts";
-import { box, cli, packageCopy, scratch } from "./copy.ts";
+import { box, cli, LOADER, packageCopy, scratch } from "./copy.ts";
 
 const work = scratch("inst");
 const a = packageCopy(join(work, "a/node_modules/@omicsos/cct")), b = packageCopy(join(work, "b/node_modules/@omicsos/cct"));
@@ -19,6 +20,11 @@ function home() {
   return { ...made, at, write, read, json, backups };
 }
 const commands = (settings: any) => Object.values<any>(settings.hooks ?? {}).flatMap((list) => list.flatMap((e: any) => e.hooks.map((h: any) => h.command)));
+
+/** claudeWakeInstalled as the server of a session in `cwd` would ask it. */
+const wakes = (h: ReturnType<typeof home>, cwd: string) => spawnSync(process.execPath, ["--import", LOADER, "--input-type=module", "-e",
+  `import { claudeWakeInstalled } from ${JSON.stringify(join(a, "shared/hook-table.ts"))}; console.log(claudeWakeInstalled(${JSON.stringify(cwd)}));`],
+{ env: h.env, encoding: "utf8" }).stdout.trim() === "true";
 
 try {
   // --- a checkout ---
@@ -55,8 +61,7 @@ try {
     && !after.some((c: string) => c.includes("/old/cct/")) && after.length === 3 + 6, after.join("\n"));
   check("the folders for sessions and hook marks exist", existsSync(h.at(".cct/sessions")) && existsSync(h.at(".cct/fired")));
   check("a rule naming a removed tool gets the note", r.out.includes("Your permission rules name CCT tools that are gone."), r.all);
-  check("install.json records where the wake hook went", h.json(".cct/install.json").runtimes.claude.stop_in.join() === h.at(".claude/settings.json"));
-  const wake = (cwd: string) => cli(a, ["version"], h.env).code === 0 && h.json(".cct/install.json").runtimes.claude?.stop_in.includes(cwd);
+  check("the wake hook of the user scope counts everywhere", wakes(h, "/somewhere/else"));
   const stamp = h.json(".cct/install.json").runtimes.claude.hooks_changed_at;
   const kept = [h.read(".claude.json"), h.read(".claude/settings.json")], count = h.backups(".claude/settings.json").length + h.backups(".claude.json").length;
   cli(a, ["install", "--claude"], h.env);
@@ -75,13 +80,13 @@ try {
   expected.hooks.PreToolUse[1].hooks.pop();
   check("uninstall gives the foreign hooks back", JSON.stringify(h.json(".claude/settings.json")) === JSON.stringify(expected), h.read(".claude/settings.json"));
   check("uninstall removes only the cct server", JSON.stringify(h.json(".claude.json")) === JSON.stringify({ numStartups: 3, mcpServers: { other: { command: "x" } } }), h.read(".claude.json"));
-  check("uninstall forgets the wake hook", !wake(h.at(".claude/settings.json")) && h.backups(".claude.json").length > 0);
+  check("uninstall forgets the wake hook, and the configuration was backed up", !wakes(h, h.at("any")) && h.backups(".claude.json").length > 0);
 
-  // --- claudeWakeInstalled for a project ---
+  // --- the wake hook of a project ---
   h = home();
   h.write("proj/sub/x", "");
   cli(a, ["install", "--claude", "--project"], h.env, h.at("proj"));
-  check("--project writes beside the project and names the package", h.json(".cct/install.json").runtimes.claude.stop_in.join() === h.at("proj/.claude/settings.json")
+  check("--project writes beside the project and names the package", wakes(h, h.at("proj/sub")) && !wakes(h, h.at("elsewhere"))
     && commands(h.json("proj/.claude/settings.json")).includes(`/bin/bash "${join(a, "hook.sh")}"`) && !existsSync(h.at(".claude/settings.json")) && !existsSync(h.at(".cct/current")));
 
   h = home();
