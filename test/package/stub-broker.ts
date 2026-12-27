@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const dir = process.env.CCT_DIR!;
 const json = (name: string): any => { try { return JSON.parse(readFileSync(join(dir, name), "utf8")); } catch { return {}; } };
-/** old: as 0.2.x. auth: of /health. sessions: client versions in /status. fail: exit 1. ignoreTerm: survive SIGTERM. slow: ms before it waits. */
+/** old: as 0.2.x. auth: of /health. sessions: client versions in /status. version: of /health. fail: exit 1. ignoreTerm: survive SIGTERM. slow: ms before it waits. */
 const stub = json("stub.json"), config = json("config.json");
 const port = Number(process.env.CCT_PORT);
 const local = process.env.CCT_LOCAL === "1";
@@ -32,7 +32,7 @@ const server = createServer((request, response) => {
     };
     const ok = (data: unknown) => reply(200, { ok: true, data });
     const health = stub.old ? { status: "ok", peers: 0, pools: 0 }
-      : { status: "ok", peers: 0, pools: 0, service: "cct-broker", version: "0.3.0", protocol: 2, pid: process.pid, schema: 1, auth: stub.auth ?? "open" };
+      : { status: "ok", peers: 0, pools: 0, service: "cct-broker", version: stub.version ?? "0.3.0", protocol: 2, pid: process.pid, schema: 1, auth: stub.auth ?? "open" };
     if (request.url === "/health") return ok(health);
     if (token && request.headers.authorization !== `Bearer ${token}`) return reply(401, { ok: false, error: "unauthorized" });
     if (body && body !== "{}") {
