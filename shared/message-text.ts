@@ -99,9 +99,12 @@ function bodyText(message: InboxMessage, max: number, offset = 0): string {
   return quoteBody(shown.text) + rest;
 }
 
-function messageText(message: InboxMessage, me: string, max: number, now: number, again = false): string {
+const noticeText = (message: InboxMessage, when: string, max: number) => `#${message.message_id} CCT, ${when}: ${oneLine(message.body, max)}`;
+
+/** One message with its header. The body is cut after `max` bytes. */
+export function messageText(message: InboxMessage, me: string, max = SHOW_MAX, now = Date.now(), again = false): string {
   const when = `${age(message.created_at, now)} ago`;
-  if (message.from_id === "system") return `#${message.message_id} CCT, ${when}: ${oneLine(message.body, max)}`;
+  if (message.from_id === "system") return noticeText(message, when, max);
   return `${header(message, me, when)}${again ? ", shown again" : ""}\n${bodyText(message, max)}`;
 }
 
@@ -201,11 +204,11 @@ function poolLines(pools: readonly PoolEntry[], now: number): string {
 }
 
 export const results = {
-  /** `to` as the caller wrote it: only so a broadcast differs from a message to one member. */
+  /** `to` as the caller wrote it: only so a broadcast differs from a message to one member. A pool with an old name is shown by ID. */
   send(to: string, sent: SendResponse, now = Date.now()): string {
     const { pool, recipients } = sent;
     const name = (peer: PeerRef) => peerLabel(peer.id, peer.name);
-    let text = `Sent #${sent.message_id} to ${pool && to === `@${pool.name}`
+    let text = `Sent #${sent.message_id} to ${pool && (to === `@${pool.name}` || to === `@${pool.id}`)
       ? `${poolLabel(pool.name, pool.id)}: ${count(recipients.length, "member")}. ${sent.urgency === "next" ? "Idle members read it at their next turn." : "Idle members are started."}`
       : `${listed(recipients.map(name))}.`}`;
     const away = recipients.filter((peer) => peer.state === "offline");
@@ -321,7 +324,9 @@ export const results = {
 function oneMessageText({ message, recipients }: MessageHistory, me: string, offset: number, now: number): string {
   const read = recipients.filter((peer) => peer.read_at).map(label);
   const unread = recipients.filter((peer) => !peer.read_at).map((peer) => label(peer) + offline(peer, now));
-  return `${header(message, me, message.created_at)}\n${bodyText(message, SHOW_MAX, offset)}\n`
+  const text = message.from_id === "system" ? noticeText(message, message.created_at, SHOW_MAX)
+    : `${header(message, me, message.created_at)}\n${bodyText(message, SHOW_MAX, offset)}`;
+  return `${text}\n`
     + `Read by ${read.length} of ${recipients.length}${read.length ? `: ${listed(read)}` : ""}.${unread.length ? ` Not yet: ${listed(unread)}.` : ""}`;
 }
 

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  THROTTLE_REMOVED, VOTES_REMOVED, age, checkText, contextText, duration, listed, notices, osPoolLine, peerLabel, poolLabel, quoted, refusals,
-  results, takeoverText,
+  THROTTLE_REMOVED, VOTES_REMOVED, age, checkText, contextText, duration, listed, messageText, notices, osPoolLine, peerLabel, poolLabel, quoted,
+  refusals, results, takeoverText,
 } from "../../shared/message-text.ts";
 import { PAGE_BYTES, SHOW_MAX, setAside, takePage } from "../../shared/message-rules.ts";
 import type { ClaimResponse, Context, InboxMessage, InboxResponse, MemberRef, PeerRef, PoolEntry, SendResponse } from "../../shared/types.ts";
@@ -76,6 +76,12 @@ Not shown: 265 older broadcasts in @9f3a1c22, #2 to #271. They count as read. To
 > a
 >
 > b`);
+});
+
+test("one message for the command line", () => {
+  assert.equal(messageText(message({ to_id: me.id, body: "ok" }), "cli", 1_000, NOW), "#412 lead/3eee7a37 to 624a308b in @billing, 17m ago\n> ok");
+  assert.equal(messageText(message({ pool_id: null, pool_name: null, body: "ok" }), "cli", 1_000, NOW), "#412 lead/3eee7a37 to another agent, 17m ago\n> ok");
+  assert.ok(messageText(message({ body: "x".repeat(20_000) }), "cli").includes("\n[cut: 16000 of 20000 bytes."));
 });
 
 test("a long body is cut and says how to get the rest", () => {
@@ -175,6 +181,7 @@ test("result of a send", () => {
   assert.equal(results.send("@billing", sent(seven, { urgency: "next" }), NOW), "Sent #412 to @billing: 7 members. Idle members read it at their next turn.");
   assert.equal(results.send("@billing", sent(seven), NOW), "Sent #412 to @billing: 7 members. Idle members are started.");
   assert.equal(results.send("@billing", sent([peer(ops)]), NOW), "Sent #412 to @billing: 1 member. Idle members are started.");
+  assert.equal(results.send("@9f3a1c22", sent(seven, { pool: { ...billing, name: "my pool" } }), NOW), "Sent #412 to @9f3a1c22: 7 members. Idle members are started.");
   const away = (who: typeof ops, seconds: number) => peer(who, { state: "offline", last_seen: ago(seconds), waker: false });
   assert.equal(results.send("@billing", sent([away(ops, 3 * H), away(lead, 2 * D)], { urgency: "next" }), NOW),
     "Sent #412 to @billing: 2 members. Idle members read it at their next turn. Offline: ops/1a2b3c4d (3h), lead/3eee7a37 (2d). They get it when they return.");
@@ -266,6 +273,9 @@ Read by 1 of 3: api-dev/624a308b. Not yet: ops/1a2b3c4d (offline 3h), ui-dev/7cd
   const tail = (list: typeof recipients) => results.history({}, { message: message(), recipients: list }, me.id, NOW).split("\n").at(-1);
   assert.equal(tail([reader(me, true)]), "Read by 1 of 1: api-dev/624a308b.");
   assert.equal(tail([reader(me, false)]), "Read by 0 of 1. Not yet: api-dev/624a308b.");
+  const notice = message({ message_id: 415, from_id: "system", from_name: null, msg_type: "pool_invite", to_id: me.id, to_you: true, body: "You were added to pool browser by cli." });
+  assert.equal(results.history({}, { message: notice, recipients: [reader(me, true)] }, me.id, NOW),
+    "#415 CCT, 2026-12-26T11:43:00.000Z: You were added to pool browser by cli.\nRead by 1 of 1: api-dev/624a308b.");
 });
 
 const entry = (over: Partial<PoolEntry> = {}): PoolEntry => ({
@@ -356,8 +366,8 @@ test("byte limits", () => {
 
 test("a full page stays within its limit", () => {
   const long = { from_name: "n".repeat(40), pool_name: "p".repeat(64), to_id: me.id, to_you: true, reply_to: 1_234_567 };
-  for (const body of ["x".repeat(3_000), "x".repeat(400), "\u2028".repeat(1_000), "ab\r\n".repeat(700), "ok"]) {
-    const unread = Array.from({ length: 200 }, (_, i) => ({ ...message({ ...long, message_id: 1_000_000 + i, body }), broadcast: false }));
+  for (const [body, first = body] of [["x".repeat(3_000)], ["x".repeat(400)], ["\u2028".repeat(1_000)], ["ab\r\n".repeat(700)], ["ok"], ["x".repeat(1_700), "x".repeat(48_211)]]) {
+    const unread = Array.from({ length: 200 }, (_, i) => ({ ...message({ ...long, message_id: 1_000_000 + i, body: i ? body : first }), broadcast: false }));
     const { rest, set_aside } = setAside(unread), { page, waiting } = takePage(rest);
     const text = checkText({ id: me.id, name: "n".repeat(40) }, { messages: page, waiting, set_aside }, { now: NOW, again: new Set(page.map((m) => m.message_id)) });
     assert.ok(page.length > 1 && waiting > 0 && bytes(text) <= PAGE_BYTES, `${page.length} messages, ${bytes(text)} bytes`);

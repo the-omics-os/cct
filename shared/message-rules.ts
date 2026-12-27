@@ -83,7 +83,7 @@ function shownBytes(body: string): number {
 
 /** The first page of messages in ID order. It always holds at least one, however large. */
 export function takePage<T extends Pick<InboxMessage, "body">>(messages: readonly T[], rows = PAGE_ROWS, bytes = PAGE_BYTES): { page: T[]; waiting: number } {
-  let used = 0, count = 0;
+  let used = 200, count = 0; // the two lines above the messages, and the one about a cut
   for (const { body } of messages) {
     used += shownBytes(body);
     if (count && (count === rows || used > bytes)) break;
