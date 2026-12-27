@@ -45,7 +45,7 @@ flag() { # flag <peer>: N and LABEL from the unread flag of a 0.2.x server, whic
   local t
   N=0; case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
   get "$_CCT/flags/$1.unread"; N="${G%%|*}"; case "$N" in ''|0|*[!0-9]*) N=0; return 1 ;; esac
-  t="${G##*|}"; case "$t" in ''|*[!0-9]*) return 1 ;; esac
+  t="${G##*|}"; case "$t" in ''|"$G"|*[!0-9]*) return 1 ;; esac
   [ $(( $(date +%s) * 1000 - t )) -le 30000 ] || return 1
   t="${G#*|}"; LABEL="${t%|*}"
 }
