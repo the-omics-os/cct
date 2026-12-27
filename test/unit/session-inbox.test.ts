@@ -148,7 +148,7 @@ test("a server takes over what ended servers of its peer left, and leaves other 
   for (const id of [1, 4]) broker.message(me, { message_id: id });
   const text = await inbox.check(1, never);
   assert.match(text, /#1 [^\n]*shown again/);
-  assert.doesNotMatch(text, /#4 [^\n]*shown again/);
+  assert.match(text, /#4 [^\n]*shown again/, "it was handed over in another window, which has it");
   for (const name of [`${DEAD + 1}.handed`, `${process.ppid}.handed`]) write(name, "");
 });
 

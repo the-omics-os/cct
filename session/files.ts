@@ -53,6 +53,12 @@ export function* otherStates(own = process.pid, living = alive): Generator<{ key
 const safe = (entries: readonly UnreadEntry[]): UnreadEntry[] =>
   entries.map((entry) => ({ ...entry, pool_name: entry.pool_id === null || isPoolName(entry.pool_name) ? entry.pool_name : entry.pool_id }));
 
+/** The IDs in a line of a `.handed` file, if it is about this peer. */
+function idsFor(peerId: string, line: string): number[] {
+  const [, peer, ids = ""] = line.split("|");
+  return peer === peerId ? ids.split(",").map(Number).filter(Boolean) : [];
+}
+
 /** `DM:2,billing:1` */
 function label(entries: readonly UnreadEntry[]): string {
   const all = formatUnreadFlag(safe(entries)).split("|")[1].split(",");
@@ -169,15 +175,24 @@ export class SessionFiles {
     if (lines.length) put(this.handed, lines.join("\n"));
     else remove(this.handed);
   }
+  /** The files of other servers. */
+  private *othersHanded(): Generator<{ pid: number; path: string; lines: string[] }> {
+    for (const name of names(SESSIONS_DIR)) {
+      const [pid, kind] = name.split("."), path = join(SESSIONS_DIR, name);
+      if (kind === "handed" && Number(pid) !== process.pid) yield { pid: Number(pid), path, lines: read(path).split("\n") };
+    }
+  }
+  /** What another window of this session has been given. One message can start both, and the second must not take it for a new one. */
+  handedElsewhere(peerId: string): number[] {
+    return [...this.othersHanded()].flatMap(({ lines }) => lines.flatMap((line) => idsFor(peerId, line)));
+  }
   /** What servers of this peer left when they ended. */
   takeHanded(peerId: string): number[] {
     const found: number[] = [];
-    for (const name of names(SESSIONS_DIR)) {
-      const [pid, kind] = name.split(".");
-      if (kind !== "handed" || Number(pid) === process.pid || alive(Number(pid))) continue;
-      const path = join(SESSIONS_DIR, name), lines = read(path).split("\n"), rest = lines.filter((line) => line.split("|")[1] !== peerId);
-      if (rest.length === lines.length) continue;
-      for (const line of lines) if (!rest.includes(line)) found.push(...(line.split("|")[2] ?? "").split(",").map(Number).filter(Boolean));
+    for (const { pid, path, lines } of this.othersHanded()) {
+      const rest = lines.filter((line) => line.split("|")[1] !== peerId);
+      if (alive(pid) || rest.length === lines.length) continue;
+      found.push(...lines.flatMap((line) => idsFor(peerId, line)));
       if (rest.length) put(path, rest.join("\n"));
       else remove(path);
     }
