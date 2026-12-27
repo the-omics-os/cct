@@ -8,13 +8,12 @@ This harness preserves evidence in the platform's temporary directory and never 
 live CCT database, reads another agent's messages, or calls an external model.
 """
 from pathlib import Path
-import subprocess, tempfile, json, time, urllib.request, sqlite3, os, re, shutil, sys
+import subprocess, tempfile, json, time, urllib.request, sqlite3, os, re, sys
+sys.dont_write_bytecode=True
+from installed import installed, slim
 REPO = Path(__file__).resolve().parents[2]
 ROOT=REPO/"test/fixtures/os"
-NODE=shutil.which("node")
-OS_BIN=os.environ.get("CCT_OS_BIN") or shutil.which("os")
-ADAPTER=Path(os.environ["CCT_OS_ADAPTER"]).expanduser().resolve()
-assert NODE and OS_BIN and ADAPTER.is_file(), "Installed node, os launcher, and adapter index.ts are required"
+NODE,OS_BIN,ADAPTER=installed()
 PORT=int(os.environ.get("CCT_OS_TEST_PORT", "17893"))
 # Never connect to an existing broker or kill a process by its port.
 import socket
@@ -162,7 +161,8 @@ try:
     main.command("/probe-enable-cct")
     # Start real wall-clock idle interval now; other cases run independently.
     idleStart=time.monotonic();idleWall=time.time()
-    initialCalls=sum(1 for e in map(json.loads,main.log.read_text().splitlines()) if e["kind"]=="tool_call")
+    initialCalls=sum(1 for e in observations() if e["kind"]=="tool_call")
+    initialRequests=sum(1 for e in observations() if e["kind"]=="provider_input")
     (WORK/"idle-start.json").write_text(json.dumps({"wall":idleWall,"hostPid":main.p.pid,"peerId":pid,"toolCalls":initialCalls}))
     print("IDLE_STARTED "+str(WORK),flush=True)
     for variant in ["reverse","delayed","missing"]:
@@ -186,9 +186,11 @@ try:
         (WORK/"progress.json").write_text(json.dumps({"elapsedSeconds":time.monotonic()-idleStart,"remainingSeconds":remaining,"hostAlive":main.p.poll() is None}))
         time.sleep(min(5,remaining))
     r=main.peer()
-    finalCalls=sum(1 for e in map(json.loads,main.log.read_text().splitlines()) if e["kind"]=="tool_call")
+    finalCalls=sum(1 for e in observations() if e["kind"]=="tool_call")
+    finalRequests=sum(1 for e in observations() if e["kind"]=="provider_input")
     (WORK/"idle-end.json").write_text(json.dumps({"elapsedSeconds":time.monotonic()-idleStart,"peers":r,"initialToolCalls":initialCalls,"finalToolCalls":finalCalls},indent=2))
     check("row8 "+str(waitSeconds)+" seconds idle: peer active, zero tools",len(r)==1 and r[0]["id"]==pid and finalCalls==initialCalls and main.p.poll() is None)
+    check("row8 not one request to the model in that time",finalRequests==initialRequests)
     result={"work":str(WORK),"passed":len(checks),"requestedIdleSeconds":waitSeconds,"idleSeconds":time.monotonic()-idleStart}
     (WORK/"result.json").write_text(json.dumps(result,indent=2))
     print(json.dumps(result),flush=True)
@@ -200,4 +202,5 @@ finally:
         except subprocess.TimeoutExpired:fixture.terminate();fixture.wait(timeout=10)
         fixtureOut.close();fixtureErr.close()
     broker.terminate();broker.wait(timeout=10);brokerlog.close()
+    slim(WORK)
     print("Evidence: "+str(WORK),flush=True)

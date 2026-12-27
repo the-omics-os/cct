@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-# test: cases --case esc; --case restart; --case error-restart; --case compact; --case reload
+# test: cases --case esc; --case restart; --case error-restart; --case compact; --case reload; --case auth-error
 """Private installed-os lifecycle acceptance (canonical extension selected).
 
 Actual keyboard Esc over PTY; graceful process restart with --session; actual
-/reload; native RPC compact while cancelled body is pending. No inbox tool or
+/reload; native RPC compact while cancelled body is pending. A restart or reload
+clears the pause that Esc set: the waiting body then gets exactly one request, and
+nothing else is asked of the model. A provider error that no retry can fix pauses too. No inbox tool or
 message-read endpoint is called. Provider input + read-only SQLite are the gates.
 Evidence stays in /private/tmp; no operator config or credentials are imported.
 """
@@ -75,7 +77,7 @@ class Lifecycle(body.Harness):
                 settings.write_text(json.dumps(value))
                 kwargs["env"]["OS_MODEL_CATALOG_DISABLE"] = "1"
                 self.launch_cmd, self.launch_env = list(cmd), dict(kwargs["env"])
-                if self.args.case == "esc":
+                if self.args.case in ("esc", "auth-error"):
                     cmd = [p for i, p in enumerate(cmd) if i not in (1, 2)]
                     self.launch_cmd = list(cmd)
                     kwargs["env"]["TERM"] = "xterm-256color"
@@ -158,6 +160,11 @@ class Lifecycle(body.Harness):
             for i in ids))
         self.until("real response run settles", lambda: any(e["at"] >= finish["at"] for e in self.events("agent_settled")))
 
+    def envelopes(self, ident):
+        """How often the session file holds this message."""
+        return len([e for e in body.records(Path(self.marker["sessionFile"])) if e.get("type") == "custom_message" and
+                    e.get("customType") == "cct-inbox" and ident in e.get("details", {}).get("ids", [])])
+
     def cancel(self, number, ids):
         if self.master is not None:
             self.keys(b"\x1b")  # Actual app keybinding, NOT ctx.abort or RPC abort.
@@ -178,7 +185,10 @@ class Lifecycle(body.Harness):
             self.host.wait(timeout=10)
         self.require("owned host graceful exit", self.host.returncode == 0)
 
-    def restart(self, expect_auto_retry=False):
+    def requests(self):
+        return [e for name in ("provider.jsonl", "provider-resumed.jsonl") for e in body.records(self.root / name) if e["kind"] == "provider_request"]
+
+    def restart(self):
         old_session, old_peer = self.marker["sessionId"], self.peer_id
         session_file = self.marker["sessionFile"]
         self.require("real persisted session exists before restart", Path(session_file).is_file())
@@ -200,9 +210,6 @@ class Lifecycle(body.Harness):
         self.require("same logical session and CCT identity revived in NEW process", self.marker["sessionId"] == old_session and
                      self.peer_id == old_peer and self.marker["pid"] == self.host.pid and self.host.pid != self.hosts[0].pid)
         self.until("fresh resumed feed", lambda: (body.json_file(self.cct / "flags" / f"{self.peer_id}.os-inbox") or {}).get("sessionId") == old_session)
-        if not expect_auto_retry:
-            self.quiet(self.args.quiet_seconds, 0, [m["id"] for m in self.sent])
-            self.require("same-session restart retains cancellation until human resumes", not self.events("provider_request"))
 
     def close(self):
         # Base harness owns broker cleanup. Gracefully stop TUI before its RPC-only
@@ -254,18 +261,32 @@ def run(h):
             if response < 3:
                 retry = h.request(response + 1, [payload])
                 h.require("failed response retry preserves the model input", retry["texts"] == first["texts"])
-        h.restart(expect_auto_retry=True)
+        h.restart()
         resumed = h.request(1, [payload])
         h.require("resumed request preserves the model input", resumed["texts"] == first["texts"])
-        messages = body.records(Path(h.marker["sessionFile"]))
-        h.require("one original CCT envelope remains after failures and restart", len([
-            e for e in messages if e.get("type") == "custom_message" and e.get("customType") == "cct-inbox" and
-            ident in e.get("details", {}).get("ids", [])
-        ]) == 1)
+        h.require("one original CCT envelope remains after failures and restart", h.envelopes(ident) == 1)
         h.require("DM still unread while resumed response is held", h.read_at(ident) is None)
         h.release(1)
         h.ack([ident], 1)
         h.quiet(h.args.quiet_seconds, 1)
+        h.whole_run()
+        h.passed = True
+        return
+    if h.args.case == "auth-error":
+        payload = "lifecycle-body-with-an-expired-sign-in"
+        ident = h.dm(payload)
+        h.request(1, [payload])
+        (h.control / "error-once").write_text("401 unauthorized: synthetic sign-in expired")
+        h.release(1)
+        h.until("failed response settled", lambda: h.events("agent_settled"))
+        h.quiet(9, 1, [ident])  # The first retries would come after 2 and 4 s.
+        h.require("the footer says why nothing happens", b"paused: request error" in (h.root / "tui.raw").read_bytes())
+        h.prompt("Human has signed in again.")
+        h.request(2, [payload])
+        h.release(2)
+        h.ack([ident], 2)
+        h.quiet(h.args.quiet_seconds, 2)
+        h.whole_run()
         h.passed = True
         return
     pending_response = 1
@@ -284,17 +305,14 @@ def run(h):
     settled_before = len(h.events("agent_settled"))
     h.cancel(pending_response, [ident])
     h.until("cancelled body run settles", lambda: len(h.events("agent_settled")) > settled_before)
-    if h.args.case == "restart":
-        h.restart()
-        h.prompt("Human resumes the cancelled inbox after process restart.")
-        response = 1
-    elif h.args.case == "reload":
-        h.command("prompt", message="/lifecycle-reload")
-        h.until("actual installed reload event", lambda: any(e.get("reason") == "reload" for e in h.events("session_start")))
-        # The reused provider numbers restart after extension reload.
-        h.quiet(h.args.quiet_seconds, 1, [ident])
-        h.require("reload retains cancellation", True)
-        h.prompt("Human resumes inbox after reload.")
+    settled_at = h.events("agent_settled")[-1]["at"]
+    if h.args.case in ("restart", "reload"):
+        if h.args.case == "restart":
+            h.restart()
+        else:
+            h.command("prompt", message="/lifecycle-reload")
+            h.until("actual installed reload event", lambda: any(e.get("reason") == "reload" for e in h.events("session_start")))
+        # The provider counts from 1 again in both.
         response = 1
     elif h.args.case == "compact":
         # Native compaction: asynchronous RPC response waits for the real provider.
@@ -315,18 +333,26 @@ def run(h):
     else:
         h.prompt("Human resumes the cancelled inbox after actual TUI Escape.")
         response = 2
-    # Reload can have repeated local number 1; select only the new request.
+    # After a reload the same log holds a second request with number 1; select only the new one.
     baseline = 1 if h.args.case == "reload" else 0
     request = h.until("resumed provider input contains pending BODY", lambda: next((e for e in h.events("provider_request")[baseline:]
         if e["number"] == response and any(payload in t for t in e["texts"])), None))
     h.require("post-lifecycle provider receives actual pending body", bool(request))
-    h.require("human input (not inbox check) resumes pending work", bool(h.events("lifecycle_input")))
+    if h.args.case in ("restart", "reload"):
+        h.require("no human input after the restart or reload", not [e for e in h.events("lifecycle_input") if e["at"] > settled_at and
+                  not e["text"].startswith("/")])
+    else:
+        h.require("human input (not inbox check) resumes pending work", bool(h.events("lifecycle_input")))
     h.require("pending body still unread while resumed response held", h.read_at(ident) is None)
     h.quiet(2.3, len(h.events("provider_request")), [ident])
     h.release(response)
     h.ack([ident], response)
     count = len(h.events("provider_request"))
     h.quiet(h.args.quiet_seconds, count)
+    h.require("the waiting message got exactly one more request, no other followed", len(h.requests()) == {"compact": 4}.get(h.args.case, 2))
+    if h.args.case != "compact":  # A summary replaces what stood before it.
+        h.require("one CCT envelope in the session file", h.envelopes(ident) == 1)
+        h.whole_run()
     h.no_checker()
     h.require("no synthetic timeout or host extension error", not h.events("provider_timeout") and not h.rpc("extension_error"))
     h.passed = True
@@ -334,10 +360,11 @@ def run(h):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["esc", "restart", "error-restart", "compact", "reload"], required=True)
+    parser.add_argument("--case", choices=["esc", "restart", "error-restart", "compact", "reload", "auth-error"], required=True)
     parser.add_argument("--quiet-seconds", type=float, default=6.2)
     args = parser.parse_args()
     if not 2 <= args.quiet_seconds <= 60: parser.error("quiet interval must be 2..60 seconds")
+    body.installed()
     h = Lifecycle(args)
     try:
         run(h)

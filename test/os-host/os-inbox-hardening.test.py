@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# test: cases --case esc; --case tree-dm; --case tree-pool; --case preflight; --case preflight-fail; --case preflight-auth; --case owner-recovery; --case handled; --case replacement; --case order; --case compaction
-"""Installed os 0.2.0 hardening RED cases. Expected exit 1 on unfixed CCT.
+# test: cases --case esc; --case tree-dm; --case tree-pool; --case preflight; --case preflight-fail; --case preflight-auth; --case owner-recovery; --case handled; --case replacement; --case order; --case compaction; --case check
+"""Messages that arrive while the installed os is not simply idle or busy.
 
 Each invocation owns a private HOME, OS/PI dirs, broker, CCT_DIR, os host, and
 synthetic provider. No inherited credentials or real peer/model operations.
-Use --case esc|tree-dm|tree-pool|preflight|preflight-fail|handled|replacement.
-Evidence retained under /private/tmp/cct-hardening-* for inspection.
+A body counts as delivered when a request to the provider holds it. Every case ends
+with the number of requests it may cost, a quiet time without another one, and the
+checks of whole_run(). Evidence retained under /private/tmp/cct-hardening-*.
 """
 import argparse
 import hashlib
@@ -14,17 +15,20 @@ import os
 from pathlib import Path
 import pty
 import select
-import shutil
 import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.request
 import fcntl
 import termios
+
+sys.dont_write_bytecode = True
+from installed import installed, slim, stage  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 FIXTURE = HERE / "test/fixtures/os/inbox-hardening-probe.ts"
@@ -54,12 +58,7 @@ class Harness:
         self.log = self.root / "events.jsonl"
         self.rpc_log = self.root / "rpc.jsonl"
         self.marker = self.root / "marker.json"
-        self.node = shutil.which("node")
-        os_bin = Path(os.environ.get("CCT_OS_BIN") or shutil.which("os") or "").resolve()
-        assert self.node and os_bin.is_file() and os_bin.name == "cli.js" and "@the-omics-os/os/dist/bundle" in str(os_bin)
-        self.os_bin = os_bin
-        self.adapter_source = Path(os.environ.get("CCT_OS_ADAPTER", "~/GITHUB/AGENTS/pi-mcp-adapter/index.ts")).expanduser().resolve()
-        assert self.adapter_source.is_file() and FIXTURE.is_file()
+        self.node, self.os_bin, self.adapter_source = installed(stages_adapter=True)
         if shared:
             self.port, self.url = shared.port, shared.url
         else:
@@ -74,10 +73,11 @@ class Harness:
                     "CCT_PORT": str(self.port), "CCT_BROKER": self.url,
                     "HARDENING_LOG": str(self.log), "HARDENING_MARKER": str(self.marker),
                     "HARDENING_PONG_TARGET_FILE": str(self.root / "pong-target") }
-        if self.case == "locality-remote": self.env["CCT_BROKER"] = f"http://localhost.:{self.port}"
-        if self.case == "locality-optin":
+        if self.case in ("locality-remote", "locality-optin"):
+            # Resolves to this computer, but is no loopback name. The broker takes such a name only together with its token.
             self.env["CCT_BROKER"] = f"http://localhost.:{self.port}"
-            self.env["CCT_OS_AUTO_WAKE_REMOTE"] = "1"
+            self.env["CCT_TOKEN"] = (self.cct / "token").read_text().strip()
+        if self.case == "locality-optin": self.env["CCT_OS_AUTO_WAKE_REMOTE"] = "1"
         if self.case == "locality-master-off": self.env["CCT_OS_AUTO_WAKE"] = "0"
         if case == "preflight-auth": self.env["HARDENING_AUTH_TEST"] = "1"
         self.env["HARDENING_TSX_LOADER"] = str(HERE / "node_modules/tsx/dist/loader.mjs")
@@ -89,21 +89,10 @@ class Harness:
         self.checks = []
 
     def setup(self):
-        # Only adapter source files are staged; npm ci reads local cache offline,
-        # never copies dependency trees or changes operator adapter/configuration.
         mirror = self.root / "adapter"
-        shutil.copytree(self.adapter_source.parent, mirror,
-            ignore=shutil.ignore_patterns(".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "__tests__", "examples", "conformance"))
+        stage(self.adapter_source, mirror, self.root / "adapter-install.log")
         digest = hashlib.sha256(self.adapter_source.read_bytes()).hexdigest()
         assert digest == hashlib.sha256((mirror / "index.ts").read_bytes()).hexdigest()
-        npm = shutil.which("npm")
-        assert npm
-        install_env = {"PATH": self.env["PATH"], "HOME": str(self.root),
-                       "NPM_CONFIG_CACHE": str(Path.home() / ".npm"), "NPM_CONFIG_OFFLINE": "true"}
-        with (self.root / "adapter-install.log").open("w") as out:
-            subprocess.run([npm, "ci", "--offline", "--omit=dev", "--legacy-peer-deps",
-                "--ignore-scripts", "--no-audit", "--no-fund"], cwd=mirror, env=install_env,
-                stdout=out, stderr=subprocess.STDOUT, check=True, timeout=90)
         extensions = ([str(SLOW_INPUT)] if self.case in ("order", "order-red") else []) + [str(HERE / "os-extension.ts"), str(mirror / "index.ts"), str(FIXTURE)]
         (self.agent / "settings.json").write_text(json.dumps({
             "defaultProvider": "hardening-local", "defaultModel": "local",
@@ -116,12 +105,14 @@ class Harness:
             (self.root / "scratch-install.log").write_text(installed.stdout + installed.stderr)
             assert installed.returncode == 0, installed.stdout + installed.stderr
             actual = json.loads((self.agent / "settings.json").read_text())["extensions"]
-            assert actual == [str(HERE / "os-extension.ts"), str(SLOW_INPUT), str(mirror / "index.ts"), str(FIXTURE)], actual
+            # First the extension of CCT, and its wrapper in the place of the adapter that it loads.
+            assert actual == [str(HERE / "os-extension.ts"), str(SLOW_INPUT), str(HERE / "os-mcp-extension.ts"), str(FIXTURE)], actual
+            assert json.loads((self.agent / "cct-adapter.json").read_text())["adapterEntry"] == str(mirror / "index.ts")
         if self.case == "order-red":
             assert extensions.index(str(SLOW_INPUT)) < extensions.index(str(HERE / "os-extension.ts"))
         loader = HERE / "node_modules/tsx/dist/loader.mjs"
         assert loader.is_file()
-        (self.agent / "mcp.json").write_text(json.dumps({"mcpServers": {"cct": {
+        if self.case != "order": (self.agent / "mcp.json").write_text(json.dumps({"mcpServers": {"cct": {
             "command": self.node, "args": ["--import", str(loader), str(HERE / "server.ts")],
             "env": {"CCT_RUNTIME": "os", "CCT_OS_INBOX_BODY": "1"},
             "lifecycle": "keep-alive", "directTools": True, "toolPrefix": "none", "debug": True}}}))
@@ -230,7 +221,8 @@ class Harness:
 
     def post(self, path, payload):
         req = urllib.request.Request(self.url + path, data=json.dumps(payload).encode(),
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": "Bearer " + (self.cct / "token").read_text().strip()})
         with urllib.request.urlopen(req, timeout=3) as r: result = json.load(r)
         assert result["ok"], result
         return result
@@ -238,10 +230,37 @@ class Harness:
     def dm(self, label): return self.post("/message/send-cli", {"to_peer_id": self.peer_id, "body": label})
 
     def pool(self, label):
-        self.post("/pool/create-cli", {"name": "hardening", "purpose": "isolated test"})
-        self.post("/pool/invite-cli", {"pool_name": "hardening", "target_peer_id": self.peer_id})
-        self.post("/message/send", {"peer_id": "cli", "pool_name": "hardening",
-                                   "to_peer_id": self.peer_id, "body": label, "urgency": "next"})
+        self.post("/pool/create", {"peer_id": "cli", "name": "hardening", "purpose": "isolated test"})
+        self.post("/pool/invite", {"peer_id": "cli", "pool_name": "hardening", "peers": [self.peer_id]})
+        return self.post("/message/send", {"peer_id": "cli", "to": f"@hardening/{self.peer_id}", "body": label, "urgency": "next"})
+
+    def wake_status(self, expected):
+        """Asks again if the extension, which looks once a second, has not looked since the message came."""
+        for _ in range(4):
+            before = len(self.ui("notify"))
+            self.command("/cct-wake status")
+            answer = self.await_(lambda: [e["message"] for e in self.ui("notify")[before:] if e["message"].startswith("CCT direct inbox")])[-1]
+            if expected in answer: break
+            time.sleep(.6)
+        self.require(f"/cct-wake says: {expected}", expected in answer)
+
+    def unread(self):
+        with sqlite3.connect(self.cct / "cct.db") as db:
+            return [body for body, in db.execute("SELECT m.body FROM message_recipients r JOIN messages m ON m.id = r.message_id "
+                                                 "WHERE r.peer_id = ? AND r.read_at IS NULL AND m.msg_type = 'chat'", (self.peer_id,))]
+
+    def whole_run(self, requests, rewritten=False):
+        """What costs money without being seen. `rewritten`: the case replaces the history itself (compaction, tree)."""
+        self.await_(lambda: len(self.kind("provider_request")) >= requests)
+        self.await_(lambda: not self.unread())
+        time.sleep(3.2)
+        made = self.kind("provider_request")
+        self.require(f"{requests} requests to the model, no other in a quiet time", len(made) == requests)
+        self.require("no request holds a body twice", all(len(set(e["bodies"])) == len(e["bodies"]) for e in made))
+        if not rewritten:
+            self.require("each request only adds to the one before", all(
+                later["history"][:len(earlier["history"])] == earlier["history"] for earlier, later in zip(made, made[1:])))
+        self.require("the system prompt and the tools never change", len({e["setup"] for e in made}) == 1)
 
     def rpc_send(self, cmd):
         ident = f"hardening-{time.monotonic_ns()}"
@@ -281,6 +300,7 @@ class Harness:
                   "broker_exit": self.broker.returncode if self.broker else None,
                   "events": self.kind(), "rpc_responses": self.rpc_type("response")}
         (self.root / "result.json").write_text(json.dumps(result, indent=2))
+        slim(self.root)
         print("OWNED_CLEANUP", json.dumps({k: result[k] for k in ("host_exit", "broker_exit")}), flush=True)
 
 
@@ -296,7 +316,7 @@ def run(h):
         # Three observer ticks before Esc while the tool stays pending. The
         # installed queue has no public observable custom-steer source API.
         time.sleep(3.2)
-        h.require("DM eligible and not in the history before Esc",
+        h.require("DM eligible and in no request before Esc",
                   not h.kind("hold_exit") and not delivered(h, "queued-before-esc"))
         h.require("TUI slave is in raw input mode before Esc",
                   not (termios.tcgetattr(h.master)[3] & termios.ICANON))
@@ -304,7 +324,7 @@ def run(h):
         h.await_(lambda: h.kind("hold_abort") or h.kind("hold_exit"), seconds=9)
         h.require("real TUI Esc aborts still-pending tool", bool(h.kind("hold_abort")))
         h.await_(lambda: h.kind("agent_settled"))
-        h.require("Esc keeps the DM out of the history", not delivered(h, "queued-before-esc"))
+        h.require("after Esc no request holds the DM", not delivered(h, "queued-before-esc"))
         time.sleep(2.5)
         h.require("Esc does not immediately restart cancelled task", len(h.kind("provider_request")) <= 1)
         os.write(h.master, b"HUMAN_AFTER_ESC")
@@ -312,8 +332,8 @@ def run(h):
         os.write(h.master, b"\r")
         h.await_(lambda: any(e["lastText"] == "HUMAN_AFTER_ESC" for e in h.kind("provider_request")))
         h.await_(lambda: len(h.kind("agent_settled")) >= 2)
-        time.sleep(2.2)
         h.require("later human work gets the DM", bool(delivered(h, "queued-before-esc")))
+        h.whole_run(2)
     elif h.case == "compaction":
         for i in range(5):
             ident = h.rpc_send({"type": "prompt", "message": f"COMPACTION_SEED_{i} " +
@@ -330,7 +350,9 @@ def run(h):
         h.await_(lambda: h.kind("compact_exit"))
         result = h.response(ident)
         h.require("manual compaction RPC completed successfully", result.get("success"))
+        summaries = len(h.kind("provider_request")) - baseline
         h.await_(lambda: delivered(h, "during-manual-compaction"), seconds=18)
+        h.whole_run(baseline + summaries + 1, rewritten=True)
     elif h.case in ("tree-dm", "tree-pool"):
         ident = h.rpc_send({"type": "prompt", "message": "TREE_SEED"})
         h.require("seed human prompt accepted", h.response(ident).get("success"))
@@ -338,9 +360,8 @@ def run(h):
         baseline = len(h.kind("provider_request"))
         ident = h.rpc_send({"type": "prompt", "message": "/hardening-tree"})
         h.await_(lambda: h.kind("tree_enter"))
-        if h.case == "tree-dm": h.dm("during-tree-dm")
-        else: h.pool("during-tree-pool")
-        h.await_(lambda: h.metadata() if h.metadata()["count"] else None)
+        sent = h.dm("during-tree-dm") if h.case == "tree-dm" else h.pool("during-tree-pool")
+        h.await_(lambda: h.metadata()["maxId"] == sent["data"]["message_id"])
         time.sleep(2.5)
         h.require("non-running tree window has no concurrent provider request",
                   not h.kind("tree_exit") and len(h.kind("provider_request")) == baseline)
@@ -349,8 +370,12 @@ def run(h):
         if h.case == "tree-dm":
             h.await_(lambda: delivered(h, "during-tree-dm"), seconds=12)
         else:
-            time.sleep(2.5)
+            time.sleep(3.2)
             h.require("a pool message with `next` remains quiet after tree", len(h.kind("provider_request")) == baseline)
+            ident = h.rpc_send({"type": "prompt", "message": "AFTER_TREE"})
+            h.require("next human prompt accepted", h.response(ident).get("success"))
+            h.await_(lambda: delivered(h, "during-tree-pool"), seconds=12)
+        h.whole_run(baseline + 1, rewritten=True)
     elif h.case in ("order", "order-red"):
         ident = h.rpc_send({"type": "prompt", "message": "SLOW_INPUT_ORDER"})
         enter_at = h.await_(lambda: h.kind("slow_input_enter"))[0]["at"]
@@ -362,10 +387,13 @@ def run(h):
         exit_at = h.await_(lambda: h.kind("slow_input_exit"))[0]["at"]
         response = h.response(ident)
         h.require("actual human prompt succeeds after installed slow input", response.get("success"))
-        h.await_(lambda: any(e.get("lastText") == "SLOW_INPUT_ORDER" for e in h.kind("provider_request")))
+        h.await_(lambda: any("SLOW_INPUT_ORDER" in e["texts"] for e in h.kind("provider_request")))
         h.require("human request first; no autonomous request before slow handler exits",
                   not [e for e in h.kind("provider_request") if e["at"] < exit_at])
         h.await_(lambda: delivered(h, "during-installed-slow-input"), seconds=20)
+        if h.case == "order":
+            h.whole_run(1)
+            h.require("the message stands behind the words of the human", h.kind("provider_request")[0]["texts"][-2] == "SLOW_INPUT_ORDER")
     elif h.case in ("preflight", "preflight-fail"):
         prompt = "PREFLIGHT_SLOW" if h.case == "preflight" else "PREFLIGHT_FAIL"
         ident = h.rpc_send({"type": "prompt", "message": prompt})
@@ -389,6 +417,9 @@ def run(h):
             h.require("installed host swallowed handler throw and human request ran",
                       result.get("success") and any(e["lastText"] == prompt for e in h.kind("provider_request")))
             print("GAP preflight-fail: handler throw is not an installed failed-preflight path", flush=True)
+        # The message came after the extension had added what was there, so it extends the run by one request.
+        h.await_(lambda: delivered(h, "during-slow-preflight"))
+        h.whole_run(2)
     elif h.case == "preflight-auth":
         h.require("fixture starts with no synthetic auth and no inherited provider credentials",
                   "HARDENING_SYNTHETIC_AUTH" not in h.env and not h.kind("provider_request"))
@@ -401,14 +432,25 @@ def run(h):
         quiet_before = len(h.kind("provider_request"))
         time.sleep(3)
         h.require("no unauthorized provider while failed preflight paused", len(h.kind("provider_request")) == quiet_before)
-        h.command("/cct-wake status")
-        h.await_(lambda: [e for e in h.ui("notify") if "prompt preflight pending" in e.get("message", "")])
+        h.wake_status("prompt preflight pending")
         h.command("/hardening-enable-auth")
         h.require("synthetic auth enabled by real fixture command, never real credentials", bool(h.kind("auth_enabled")))
         h.command("/cct-wake resume")
         h.await_(lambda: delivered(h, "auth-failed-preflight-dm"), seconds=18)
         h.require("real resume recovers paused DM using synthetic-only auth",
                   bool(h.kind("provider_request")) and bool(delivered(h, "auth-failed-preflight-dm")))
+        h.whole_run(1)
+    elif h.case == "check":
+        ident = h.rpc_send({"type": "prompt", "message": "CHECK_SLOW"})
+        h.require("human prompt accepted", h.response(ident).get("success"))
+        h.await_(lambda: h.kind("provider_request"))
+        sent = h.dm("read-by-a-check")
+        h.await_(lambda: h.metadata()["maxDmId"] == sent["data"]["message_id"])
+        h.require("the model has not checked yet", not h.kind("tool_call"))
+        h.await_(lambda: len(h.kind("provider_request")) == 2)
+        h.whole_run(2)
+        h.require("the message stands in the conversation once, as the result of the check", not delivered(h, "read-by-a-check") and
+                  sum(text.count("read-by-a-check") for text in h.kind("provider_request")[1]["texts"]) == 1)
     elif h.case == "owner-recovery":
         original = (h.cct / "pidmaps" / f"os_{json.loads(h.marker.read_text())['sessionId']}").read_text().split("|")[2]
         h.command("/hardening-owner-spawn")
@@ -425,18 +467,19 @@ def run(h):
                   h.metadata()["producer"] == original and not h.kind("provider_request"))
         h.dm("owner-recovered-dm")
         h.await_(lambda: delivered(h, "owner-recovered-dm"), seconds=18)
+        h.whole_run(1)
     elif h.case == "handled":
         ident = h.rpc_send({"type": "prompt", "message": "PREFLIGHT_HANDLED"})
         h.require("handled input returned without model", h.response(ident).get("success") and h.kind("input_handled"))
         h.dm("after-handled")
         h.await_(lambda: h.metadata() if h.metadata()["maxDmId"] else None)
         h.require("swallowed preflight leaves no model run", not h.kind("provider_request"))
-        h.command("/cct-wake status")
-        h.await_(lambda: [e for e in h.ui("notify") if "prompt preflight pending" in e.get("message", "")])
+        h.wake_status("prompt preflight pending")
         h.require("handled preflight exposes visible pause", not h.kind("provider_request"))
         h.command("/cct-wake resume")
         h.await_(lambda: delivered(h, "after-handled"), seconds=18)
         h.require("explicit resume recovers unread handled-input DM", bool(delivered(h, "after-handled")))
+        h.whole_run(1)
     else:  # replacement
         h.dm("replacement-pending")
         h.await_(lambda: h.metadata() if h.metadata()["maxDmId"] else None)
@@ -444,24 +487,25 @@ def run(h):
         h.await_(lambda: h.kind("switch_cancel"))
         h.require("replacement cancelled in installed host", h.response(ident).get("data", {}).get("cancelled") is True)
         time.sleep(2.2)
-        h.command("/cct-wake status")
-        h.await_(lambda: [e for e in h.ui("notify") if "replacement pending" in e.get("message", "")])
+        h.wake_status("replacement pending")
         h.require("cancelled replacement visibly paused", not h.kind("provider_request"))
         h.command("/cct-wake resume")
         h.await_(lambda: delivered(h, "replacement-pending"), seconds=18)
         h.require("resume after cancelled operation recovers pending DM", bool(delivered(h, "replacement-pending")))
+        h.whole_run(1)
 
 
 def delivered(h, label):
-    """The body as the extension put it into the conversation."""
-    return [e for e in h.kind("message_end") if e.get("customType") == "cct-inbox" and label in e.get("content", "")]
+    """The requests that hold this body. Only they show it: what is added before a run makes no message_end."""
+    return [e for e in h.kind("provider_request") if label in e["bodies"]]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=["esc", "tree-dm", "tree-pool", "preflight", "preflight-fail", "preflight-auth", "owner-recovery",
-                                           "handled", "replacement", "order", "order-red", "compaction"], required=True)
+                                           "handled", "replacement", "order", "order-red", "compaction", "check"], required=True)
     args = parser.parse_args()
+    installed(stages_adapter=True)
     h = Harness(args.case)
     try:
         run(h)

@@ -236,6 +236,7 @@ def run(h):
         e.get("type") == "custom_message" and e.get("content") == envelope
         for e in body.records(Path(h.marker["sessionFile"]))))
     h.no_checker()
+    h.whole_run()
     h.require("no fixture timeout", not h.events("provider_timeout"))
     h.require("all actual TUI presentation gates", not h.ui_failures)
     h.passed = True
@@ -246,6 +247,7 @@ def main():
     parser.add_argument("--quiet-seconds", type=float, default=2.3)
     args = parser.parse_args()
     args.case = "esc"  # Lifecycle's actual installed TUI/PTY path, not RPC.
+    body.installed()
     h = Presentation(args)
     try: run(h)
     except BaseException as exc:

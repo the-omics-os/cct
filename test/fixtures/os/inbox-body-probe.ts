@@ -1,6 +1,6 @@
 // Synthetic provider only: never reads CCT files, injects messages, or acknowledges DMs.
 // Test-owned controls: release-N permits response N; error-once makes next released
-// response fail; release-tool permits the optional ordinary busy tool to finish.
+// response fail, with its content as the error; release-tool permits the optional ordinary busy tool to finish.
 import fs from "node:fs";
 import path from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -67,7 +67,7 @@ export default function (pi: ExtensionAPI) {
       let timer: ReturnType<typeof setInterval> | undefined;
       let deadline: ReturnType<typeof setTimeout> | undefined;
       const abort = () => { log("provider_abort_signal", { number }); finish("aborted"); };
-      const finish = (reason: "stop" | "error" | "aborted" | "toolUse") => {
+      const finish = (reason: "stop" | "error" | "aborted" | "toolUse", problem = "Synthetic deliberate failure") => {
         if (done) return;
         done = true;
         clearInterval(timer); clearTimeout(deadline);
@@ -75,7 +75,7 @@ export default function (pi: ExtensionAPI) {
         pending.delete(abort);
         output.stopReason = reason;
         if (reason === "error" || reason === "aborted") {
-          output.errorMessage = reason === "error" ? "Synthetic deliberate failure" : "Synthetic cancelled";
+          output.errorMessage = reason === "error" ? problem : "Synthetic cancelled";
           stream.push({ type: "error", reason, error: output });
         } else {
           output.content = reason === "toolUse" ? [{ type: "toolCall", id: `owned-${number}`,
@@ -91,8 +91,13 @@ export default function (pi: ExtensionAPI) {
       timer = setInterval(() => {
         if (!fs.existsSync(path.join(root, `release-${number}`))) return;
         const fail = path.join(root, "error-once");
-        if (fs.existsSync(fail)) { fs.unlinkSync(fail); finish("error"); return; }
-        const busy = text(context.messages.at(-1)) === "BODY_BUSY";
+        if (fs.existsSync(fail)) {
+          const problem = fs.readFileSync(fail, "utf8") || undefined;
+          fs.unlinkSync(fail); finish("error", problem); return;
+        }
+        // Extensions may add messages behind the prompt.
+        const answered = context.messages.findLastIndex((message: any) => message.role === "assistant");
+        const busy = context.messages.slice(answered + 1).some((message: any) => text(message) === "BODY_BUSY");
         finish(busy ? "toolUse" : "stop");
       }, 25);
       deadline = setTimeout(() => { log("provider_timeout", { number }); finish("error"); }, 40_000);
