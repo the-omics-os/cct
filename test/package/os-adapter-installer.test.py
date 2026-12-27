@@ -3,7 +3,7 @@
 
 No broker/model runs, npm calls, real config edits or third-party source patches.
 The installer is invoked by Node even with a hostile tsx shim on PATH (WSL
-launcher regression). Evidence is retained under a private temporary directory.
+launcher regression).
 """
 import json
 import os
@@ -163,7 +163,7 @@ def roundtrip(f):
           and cct["args"][2] == str(REPO / "server.ts"), "A checkout must be configured with its sources: " + str(cct["args"]))
     check(cct == {**f.cct, "command": cct["command"], "args": cct["args"], "lifecycle": "keep-alive",
                   "directTools": True, "toolPrefix": "none", "env": {**f.cct["env"], "CCT_RUNTIME": "os",
-                  "CCT_TOOL_SURFACE": "compact", "CCT_OS_INBOX_BODY": "1"}}, "CCT field/env compatibility lost")
+                  "CCT_OS_INBOX_BODY": "1"}}, "CCT field/env compatibility lost")
     check(installed_mcp == {**f.mcp, "mcpServers": {**f.mcp["mcpServers"], "cct": cct}}, "Unrelated MCP/version fields changed")
     check(backups(f.settings_path) == [before_settings], "Settings backup not preserved")
     check(backups(f.mcp_path) == [before_mcp], "MCP backup not preserved")
@@ -217,6 +217,19 @@ try:
     check(json.loads(f.settings_path.read_text())["extensions"] == [BODY, "/synthetic/adapter/index.ts", *f.unrelated],
           "Synthetic unrelated extension behavior regressed")
     check(not f.state_path.exists(), "Missing adapter fabricated state")
+    f.unchanged()
+
+    # An extension that stands before CCT, and one leftover prototype without any other CCT entry.
+    f = Fixture("migration")
+    f.cli("install")
+    installed = json.loads(f.settings_path.read_text())["extensions"]
+    write_json(f.settings_path, {**f.settings, "extensions": [f.unrelated[0], BODY, WRAPPER, *f.unrelated[1:], BODY]})
+    f.cli("install")
+    check(json.loads(f.settings_path.read_text())["extensions"] == installed, "CCT is not first, or the others changed their order")
+    f.cli("uninstall")
+    write_json(f.settings_path, {**f.settings, "extensions": [PROTOTYPE, *f.unrelated, PROTOTYPE]})
+    f.cli("uninstall")
+    check(json.loads(f.settings_path.read_text())["extensions"] == f.unrelated, "Uninstall left the prototype")
     f.unchanged()
 
     for name, entries in [("originals", "originals"), ("wrapper-original", "mixed"), ("wrappers", "wrappers")]:
@@ -395,4 +408,4 @@ try:
     f.unchanged()
     print(f"PASS {CHECKS} reversible adapter installer checks (private HOME/synthetic adapters; no npm/model/broker)")
 finally:
-    print("EVIDENCE " + str(WORK))
+    shutil.rmtree(WORK, ignore_errors=True)
