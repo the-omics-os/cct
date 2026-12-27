@@ -1,6 +1,7 @@
 # Functions of the CCT hooks and of wait.sh, which read this file with ".". It must run in bash 3.2.
 # A hook starts no program while an agent works, never blocks it for long, and says nothing when in doubt.
 umask 077
+LC_ALL=C                                                                    # count bytes: `read -n` of bash 3.2 does, ${#INPUT} would count characters
 _CCT="${CCT_DIR:-$HOME/.cct}"; S="$_CCT/sessions"
 LONG=""; HAVE=""; CHECK=""                                                  # HAVE: there is a state file; CHECK: the agent reads its mail now
 

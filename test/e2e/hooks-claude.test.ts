@@ -43,6 +43,11 @@ for (const shell of SHELLS) {
     same(at(`input of ${size} characters`), await hook(long.replace('"command":""', `"command":"${"x".repeat(size - long.length)}"`), {}), want);
   }
 
+  // Bash 3.2 reads 2,048 bytes, not characters. If the rest of the input counted as nothing, Claude Code would write into a closed pipe.
+  files.write("told", "");
+  same(at("2,048 bytes in fewer characters are a long call too"), await hook(call({ tool_input: { command: "ü".repeat(1_100) } }), { env: { LC_ALL: "C.UTF-8" } }), "pass");
+  same(at("  a short one is refused as ever"), await hook(call({ tool_input: { command: "ü".repeat(100) } }), { env: { LC_ALL: "C.UTF-8" } }), refusal(3, "DM:1,billing:2"));
+
   for (const [name, text] of [["no final newline", JSON.stringify(call())], ["over several lines", JSON.stringify(call({ tool_input: { tool_name: "mcp__cct__cct" } }), null, 2) + "\n"]]) {
     files.write("told", "");
     same(at(`input with ${name}`), await hook(text), refusal(3, "DM:1,billing:2"));
