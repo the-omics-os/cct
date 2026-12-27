@@ -37,8 +37,8 @@ if (WHAT === "foreign") {
   const peers = (await call("/list-peers")).json.data.map((peer: any) => peer.id);
   check("after a sweep the peer with a foreign process number is online", peers.includes(data.id), peers.join());
   check("and so are the old sessions of other machines", a.alive && b.alive && peers.includes(a.id) && peers.includes(b.id), peers.join());
-  await surface.send(a, b.id, "tok-1-end");
-  check("they talk as before", (await surface.check(b)).tokens.includes(1));
+  const sent = await surface.send(a, b.id, "tok-1-end"), got = await surface.check(b);
+  check("they talk as before", got.tokens.includes(1), `${sent.text}\n${got.text}`);
   same("without the token nothing works", (await call("/list-peers", {}, ip, {})).status, 401);
 }
 
