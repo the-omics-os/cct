@@ -1,7 +1,10 @@
 #!/usr/bin/env tsx
 // The `cct` command: reads the arguments and calls what is in ops/.
-import { broadcast, messages, peers, poolCreate, poolInvite, pools, send, services, status, whoami } from "./ops/commands.ts";
+import {
+  broadcast, messages, peers, poolClose, poolCreate, poolInvite, poolRemove, pools, poolShow, send, services, status, whoami,
+} from "./ops/commands.ts";
 import { configCommand } from "./ops/config.ts";
+import { doctor } from "./ops/doctor.ts";
 import { Fail } from "./ops/files.ts";
 import { install } from "./ops/install/index.ts";
 import { kill, lanStart, restart, start } from "./ops/lifecycle.ts";
@@ -18,10 +21,12 @@ Commands:
   peers                        List all registered peers
   pools                        List all active pools
   pool create <name> [--purpose "..."]  Create a new pool
-  pool delete <name>           (Not in v1) Pool archival info
+  pool show <pool>             Members, claims and recent broadcasts of a pool
   pool invite <peer> <pool>    Add a peer to a pool
+  pool remove <peer> <pool>    Remove a peer from a pool
+  pool close <pool> [--reason "..."]  End a pool (also: pool delete)
   send <peer> <message...>     Send a DM to a peer
-  broadcast <pool> <message...>  Broadcast to a pool
+  broadcast <pool> <message...> [--next]  Broadcast; --next starts no idle member
   messages [--pool <name>]     Show recent messages
   services                     List registered infrastructure services
   wait [--max <s>]             Wait for a message to this session
@@ -29,6 +34,7 @@ Commands:
   restart                      Replace the running broker without a gap
   lan-start [--token <t>] [--bind <addr>]  Serve other machines
   kill [--force]               Stop the broker
+  doctor                       Check the installation, the hooks and the broker
   config [show] | set <key> <value> | rm <key>  Show or set persistent config
   install [--project] [--claude|--codex|--os|--grok] [--dry-run] [--dev]    Register MCP + delivery integration
   uninstall [--project] [--claude|--codex|--os|--grok] [--dry-run]  Remove MCP + delivery integration
@@ -46,14 +52,13 @@ LAN mode:
 Env vars: CCT_HOST (bind addr), CCT_PORT, CCT_BROKER (connect addr), CCT_TOKEN`;
 
 async function pool([command, ...args]: string[]): Promise<void> {
-  if (command === "create") return poolCreate(args);
-  if (command === "invite") return poolInvite(args);
-  if (command === "delete") return console.log("Pool archival happens automatically when all members leave.");
-  throw new Fail(`Unknown pool command: ${command}. Use: create, delete, invite`);
+  const run = { create: poolCreate, invite: poolInvite, show: poolShow, remove: poolRemove, close: poolClose, delete: poolClose };
+  if (command && Object.hasOwn(run, command)) return run[command as keyof typeof run](args);
+  throw new Fail(`Unknown pool command: ${command}. Use: create, show, invite, remove, close`);
 }
 
 const COMMANDS: Record<string, (args: string[]) => unknown> = {
-  status, whoami, peers, pools, pool, send, broadcast, messages, services,
+  status, whoami, peers, pools, pool, send, broadcast, messages, services, doctor,
   start, restart, kill, "lan-start": lanStart, config: configCommand,
   install: (args) => install("install", args),
   uninstall: (args) => install("uninstall", args),

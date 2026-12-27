@@ -196,6 +196,18 @@ try {
   check("copies of the address and token leave the grok entry too", h.read(".grok/config.toml") === text, h.read(".grok/config.toml"));
   cli(a, ["uninstall", "--grok"], h.env);
   check("grok uninstall removes its hooks and sections", !existsSync(h.at(".grok/hooks/cct.json")) && h.read(".grok/config.toml").trim() === "", h.read(".grok/config.toml"));
+  // One status line per user: a line of the user stays, and ours is not added beside it.
+  for (const [how, status] of [["a status line table", '[ui.status_line]\ntype = "command"\ncommand = "/home/x/mine.sh"\nrefresh_interval = 9\n'],
+    ["a status line under [ui]", '[ui]\nstatus_line = { type = "command", command = "/home/x/mine.sh" }\n']]) {
+    const mine = home();
+    mine.write(".grok/config.toml", status);
+    const installed = cli(a, ["install", "--grok"], mine.env);
+    const after = mine.read(".grok/config.toml");
+    check(`grok install leaves ${how} of the user alone`, installed.code === 0 && after.startsWith(status) && !after.includes("statusline-grok.sh")
+      && installed.out.includes("Left the existing status line"), installed.all + after);
+    cli(a, ["uninstall", "--grok"], mine.env);
+    check(`grok uninstall leaves ${how} of the user alone`, mine.read(".grok/config.toml") === status, mine.read(".grok/config.toml"));
+  }
   h.write(".grok/hooks/cct.json", '{"mine": 1}');
   r = cli(a, ["install", "--grok"], h.env);
   check("a hooks file that is not ours is not overwritten", r.code === 1 && h.read(".grok/hooks/cct.json") === '{"mine": 1}', r.all);
