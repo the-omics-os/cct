@@ -186,7 +186,7 @@ console.log("--- What a broker of 0.2.x ended");
   await close(lead, "shut");
   const died = get<{ died_at: string }>("SELECT died_at FROM peers WHERE id = ?", dev.id)!.died_at;
   // Death ended the membership there and gave it that time, and an empty pool was archived.
-  run("UPDATE pool_members SET status = 'left', left_at = ? WHERE peer_id = ? AND pool_id IN (?, ?, ?)", died, dev.id, id, solo, out);
+  run("UPDATE pool_members SET status = 'left', left_at = ? WHERE peer_id = ? AND pool_id IN (?, ?)", died, dev.id, id, solo);
   run("UPDATE pools SET status = 'archived' WHERE id = ?", solo);
   const mine = () => all<{ name: string }>("SELECT p.name FROM pool_members m JOIN pools p ON p.id = m.pool_id WHERE m.peer_id = ? AND m.status = 'active' AND p.id IN (?, ?, ?, ?) ORDER BY p.name", dev.id, id, solo, out, shut).map(({ name }) => name).join();
   const [first] = [mine(), restoreAllMemberships()];

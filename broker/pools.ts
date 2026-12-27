@@ -122,8 +122,9 @@ function endPool(poolId: string): void {
 }
 
 // A broker of 0.2.x ends the memberships of a session when that closes, and gives them the time of its death. So does this broker for a
-// peer that cannot come back, which then sometimes does. Pools whose name was given to a new one have ended for good.
-const RESTORE = `UPDATE pool_members SET status = 'active', left_at = NULL WHERE status = 'left' AND removed_by IS NULL
+// peer that cannot come back, which then sometimes does. No removal has that time: with it, `removed_by` is only what an invite by a
+// broker of 0.2.x left there. Pools whose name was given to a new one have ended for good.
+const RESTORE = `UPDATE pool_members SET status = 'active', left_at = NULL, removed_by = NULL WHERE status = 'left'
   AND pool_id IN (SELECT id FROM pools WHERE substr(name, -(length(id) + 1)) <> '~' || id)`;
 const REOPEN = `UPDATE pools SET status = 'active' WHERE status = 'archived'
   AND EXISTS (SELECT 1 FROM pool_members m WHERE m.pool_id = pools.id AND m.status = 'active')`;
