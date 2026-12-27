@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { isPoolName } from "../../shared/message-rules.ts";
 import { identityView, renderFooter, unreadView } from "../../shared/os-footer.ts";
 import { parseUnreadFlag } from "../../shared/unread-flag.ts";
 
@@ -106,11 +107,13 @@ async function scenario(runtime: Runtime): Promise<void> {
     const brokerRows = (await oracle()).by_pool.filter((row) => row.count > 0);
     const brokerDirect = brokerRows.find((row) => row.pool_id === null)?.count ?? 0;
     const brokerPools = brokerRows.filter((row) => row.pool_id !== null)
-      .map((row) => ({ name: row.pool_name ?? "", count: row.count })).sort((a, b) => a.name.localeCompare(b.name));
+      // A name that breaks the rule for pool names stands in the files with the pool's ID.
+      .map((row) => ({ name: isPoolName(row.pool_name) ? row.pool_name! : row.pool_id!, count: row.count })).sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(parsed.direct, brokerDirect, `${runtime} direct count equals broker direct row`);
     assert.deepEqual([...parsed.pools].sort((a, b) => a.name.localeCompare(b.name)), brokerPools, `${runtime} pool rows equal broker rows`);
     assert.ok(parsed.pools.some((pool) => pool.name === "DM"), "real pool named DM is a pool");
-    assert.ok(parsed.pools.some((pool) => pool.name === "a,b:c|d%e" && pool.count === 3), "delimiter pool name is exact");
+    const oddId = (await oracle()).by_pool.find((row) => row.pool_name === "a,b:c|d%e")!.pool_id!;
+    assert.ok(parsed.pools.some((pool) => pool.name === oddId && pool.count === 3), "a pool with delimiters in its name shows by ID");
     assert.ok(!parsed.pools.some((pool) => pool.name === "quiet"), "zero-count membership does not render");
     console.log(`PASS ${runtime} server flag matches broker rows: ${flagRaw.trim()}`);
 
@@ -120,11 +123,10 @@ async function scenario(runtime: Runtime): Promise<void> {
       assert.equal(identity.kind, "peer");
       const footer = renderFooter(identity, unreadView(flagRaw, Date.now()));
       assert.ok(footer.startsWith(`CCT: ${identity.name}`), footer);
-      // Each unread pool is its own `|` segment; the escaped flag decodes to the exact name,
-      // with a pipe shown as ¦ so it cannot be mistaken for a separator.
+      // Each unread pool is its own `|` segment.
       const segments = footer.split(" | ");
       assert.equal(segments[0], `CCT: ${identity.name}`, footer);
-      assert.ok(segments.includes(`DM(${brokerDirect})`) && segments.includes("@DM(1)") && segments.includes("@a,b:c¦d%e(3)"), footer);
+      assert.ok(segments.includes(`DM(${brokerDirect})`) && segments.includes("@DM(1)") && segments.includes(`@${oddId}(3)`), footer);
       assert.ok(!segments.some((segment) => segment.startsWith("@quiet")), "zero-count membership is not a segment");
       console.log(`PASS os footer from real flag: ${footer}`);
     }
