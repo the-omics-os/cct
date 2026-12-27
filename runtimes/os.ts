@@ -33,6 +33,8 @@ interface Now { state: InboxState; link: Link; peer: Peer }
 
 const file = (peerId: string, kind: "inbox" | "notify" | "receipt") => join(FLAGS_DIR, `${peerId}.os-${kind}`);
 const pidmap = (chat: string) => `os_${chat}`;
+/** pidStart() gives the time of the call, in ms, if the system does not know the process. */
+const isStart = (start: string) => !!start && !/^\d{13}$/.test(start);
 
 class Feed {
   /** Names this process as the owner of the feed in the pidmap, also after its PID went to another one. */
@@ -104,8 +106,12 @@ class Feed {
    */
   private mine(now: Now): boolean {
     if (this.owns(now)) return true;
-    const line = read(this.pidmapOf(now)), [, , producer = "", start] = line.split("|"), pid = Number(producer.split("-")[0]);
-    if (line && (!pid || !start || alive(pid) && pidStart(pid) === start)) return false;
+    const line = read(this.pidmapOf(now)), [, , producer = "", start = ""] = line.split("|"), pid = Number(producer.split("-")[0]);
+    if (line && (!pid || !isStart(start))) return false;
+    if (line && alive(pid)) {
+      const current = pidStart(pid);
+      if (current === start || !isStart(current)) return false;
+    }
     return this.claim(now);
   }
 
