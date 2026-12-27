@@ -20,3 +20,4 @@ now
 .content/*.mp4
 *.tgz
 .claude.json.bak
+node_modules
