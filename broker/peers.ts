@@ -7,7 +7,7 @@ import { Refused, all, get, iso, run, tx } from "./db.ts";
 import { type Body, type Call, optional, required, sameSecret } from "./http.ts";
 import { log, logError } from "./log.ts";
 import { endMembership, restoreMemberships } from "./pools.ts";
-import { type Lease, canReturn, dropConnection, isOnline, signOfLife, stateOf, waker } from "./presence.ts";
+import { type Lease, canReturn, connections, dropConnection, isOnline, signOfLife, stateOf, waker } from "./presence.ts";
 
 /** `status` is only stored for a broker of 0.2.10 after a rollback. Nothing here reads it to find out who is online. */
 export type PeerRow = Peer & { died_at: string | null; client_version: string | null };
@@ -102,7 +102,7 @@ export function register(body: Body, { version }: Call): RegisterResponse {
 export function rekey(body: Body, { version }: Call): { id: string; name: string; added: boolean } {
   const peer = auth(body), key = required(body, "session_key", "string");
   if (!canReturn(key)) throw new Refused("bad_request", `"session_key" must be a key that can come back`);
-  comeBack(peer, peer.pid, peer.pid_start, version);
+  comeBack(peer, ...connectionOf(body, peer), version);
   return tx(() => {
     const owner = ownerOf(peer.runtime, key);
     if (owner && owner.id !== peer.id) {
@@ -115,9 +115,11 @@ export function rekey(body: Body, { version }: Call): { id: string; name: string
 
 // --- Coming and going ---
 
-/** The connection that a call names. Without one it is the connection that registered last. */
-const connectionOf = (body: Body, peer: PeerRow): [pid: number, pidStart: string] =>
-  [optional(body, "pid", "integer") ?? peer.pid, optional(body, "pid_start", "string") ?? peer.pid_start];
+/** The connection that a call names. Without one it is the newest that is alive, or else the one that registered last. */
+function connectionOf(body: Body, peer: PeerRow): [pid: number, pidStart: string] {
+  const newest = connections(peer.id).at(-1);
+  return [optional(body, "pid", "integer") ?? newest?.pid ?? peer.pid, optional(body, "pid_start", "string") ?? newest?.pidStart ?? peer.pid_start];
+}
 
 function revive(peer: PeerRow): void {
   if (peer.status === "active") return;

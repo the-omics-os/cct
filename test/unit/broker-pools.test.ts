@@ -48,7 +48,7 @@ console.log("--- Join and leave");
   check("then it is no member", (await leave(ops, "billing")).code === "not_a_member" && (await ops.post("/message/send", { to: "@billing", body: "x", urgency: "next" })).code === "not_a_member");
   await leave(lead, "billing");
   await join(lead, "billing");
-  check("a creator that returns is the creator again", role(first.data.pool_id, lead) === "creator");
+  check("a creator that left returns as a member like the others", role(first.data.pool_id, lead) === "member");
   tx(() => endMembership(ops.id, first.data.pool_id));
   await join(ops, "billing");
   tx(() => endMembership(ops.id, first.data.pool_id, { removedBy: lead.id }));

@@ -50,10 +50,10 @@ export function poolsInUse(): string[] {
 
 // --- Memberships; call these inside tx() ---
 
-/** Makes a peer an active member. False: it is one already. */
+/** Makes a peer an active member, also a creator that had left: since then every member manages the pool. False: it is a member already. */
 export function addMember(poolId: string, peerId: string, role: "creator" | "member" = "member"): boolean {
   const added = run(`INSERT INTO pool_members (pool_id, peer_id, role, status, joined_at) VALUES (?, ?, ?, 'active', ?)
-    ON CONFLICT(pool_id, peer_id) DO UPDATE SET status = 'active', joined_at = excluded.joined_at, left_at = NULL, removed_by = NULL
+    ON CONFLICT(pool_id, peer_id) DO UPDATE SET status = 'active', role = excluded.role, joined_at = excluded.joined_at, left_at = NULL, removed_by = NULL
     WHERE status <> 'active'`, poolId, peerId, role, iso());
   if (added) touch(peerId);
   return !!added;

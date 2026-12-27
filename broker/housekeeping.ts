@@ -32,19 +32,22 @@ export function housekeep(): void {
   void clean().catch((error) => logError(error, "clean"));
 }
 
+/** Who was away at the last look, with the `last_seen` of that time. */
+const looked = new Map<string, string>();
+
 /**
  * Tells senders once that the recipient of a message is away and has not read it. Broadcasts are never reported. `bounced_at` is already
- * set where the answer to the send said that the recipient is offline.
+ * set where the answer to the send said that the recipient is offline, so until a peer returns, one look at its unread messages is enough.
  */
 function reportAway(): void {
+  const away = all<PeerRow>("SELECT * FROM peers").filter((peer) => awayMs(peer) >= AWAY_AFTER_MS && looked.get(peer.id) !== peer.last_seen);
   // Peer by peer, because the index begins with the peer: a look at all unread messages would hold up requests.
-  const due = all<PeerRow>("SELECT * FROM peers").filter((peer) => awayMs(peer) >= AWAY_AFTER_MS).flatMap((recipient) =>
+  const due = away.flatMap((recipient) =>
     all<{ message_id: number; from_id: string }>(
       `SELECT r.message_id, m.from_id FROM message_recipients r JOIN messages m ON m.id = r.message_id
        WHERE r.peer_id = ? AND r.read_at IS NULL AND r.bounced_at IS NULL AND m.to_id IS NOT NULL AND m.from_id NOT IN ('system', 'cli')`, recipient.id)
       .map((message) => ({ ...message, recipient })));
-  if (!due.length) return;
-  tx(() => {
+  if (due.length) tx(() => {
     for (const { message_id, from_id, recipient } of due) {
       run("UPDATE message_recipients SET bounced_at = ? WHERE message_id = ? AND peer_id = ?", iso(), message_id, recipient.id);
       const sender = findPeer(from_id);
@@ -53,6 +56,7 @@ function reportAway(): void {
       insertMessage({ pool_id: null, from_id: "system", from_name: null, body, msg_type: "bounce", to_id: from_id }, [from_id]);
     }
   });
+  for (const { id, last_seen } of away) looked.set(id, last_seen);
 }
 
 /** Deletes what is old enough, in small transactions, so that requests are answered in between. */
@@ -61,14 +65,13 @@ export async function clean(): Promise<void> {
   // For some time after the migration a broker of 0.2.10 has to find everything as it was.
   if ((meta("migrated_at") ?? "") > before(KEEP_AFTER_MIGRATION_MS)) return;
 
-  if ((meta("identities_kept_until") ?? "") <= iso()) {
-    for (const { id, session_key } of all<PeerRow>("SELECT * FROM peers WHERE last_seen < ? ORDER BY last_seen", before(KEEP_ENDED_PEERS_MS))) {
-      // Read again: the peer may have come back since the list was made.
-      const peer = findPeer(id);
-      if (!peer || isOnline(id) || canReturn(session_key) && (peer.last_seen >= before(KEEP_IDLE_PEERS_MS) || awaited(id, before(KEEP_FOR_MAIL_MS)))) continue;
-      deletePeer(id);
-      await pause();
-    }
+  for (const { id, session_key } of all<PeerRow>("SELECT * FROM peers WHERE last_seen < ? ORDER BY last_seen", before(KEEP_ENDED_PEERS_MS))) {
+    // Read again: the peer may have come back since the list was made, or the computer may have slept for days.
+    const peer = findPeer(id);
+    if (!peer || isOnline(id) || canReturn(session_key) && (peer.last_seen >= before(KEEP_IDLE_PEERS_MS) || awaited(id, before(KEEP_FOR_MAIL_MS)))) continue;
+    if ((meta("identities_kept_until") ?? "") > iso()) break;
+    deletePeer(id);
+    await pause();
   }
 
   // IDs grow with time, so the first young message ends the walk.

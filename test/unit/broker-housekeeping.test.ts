@@ -51,8 +51,15 @@ console.log("--- Offline notices");
   const later = await send(sender, "keyed");
   await pass(600_000);
   check("nor a notice for what was sent to somebody offline: the answer said so", (await notices(sender)).length === 3 && reported(later, keyed));
+  // Each look costs a read of every unread message, and somebody who is away for weeks can have thousands.
+  run("UPDATE message_recipients SET bounced_at = NULL WHERE message_id = ?", later);
+  await pass(60_000);
+  check("whoever is away is looked at only once", !reported(later, keyed));
   const back = await broker.session("keyed"), ids = (await inbox(back)).map(({ message_id }) => message_id);
   check("the messages are there on return", back.id === keyed.id && [direct, directed, broadcast, later, cli].every((id) => ids.includes(id)));
+  const again = await send(sender, "keyed");
+  await pass(400_000);
+  check("and when it goes away again, what was sent in between is reported", reported(again, keyed) && (await notices(sender)).some(({ body }) => body.startsWith(`Still unread: #${again} `)));
 }
 
 console.log("--- Clean-up");
@@ -115,6 +122,14 @@ console.log("--- Clean-up");
   await days(2);
   await broker.clean();
   check("then it does, and its pool closes and goes", !exists("peers", last.id) && !exists("peers", vanished.id) && !exists("pools", alone));
+
+  const asleep = [await broker.session("asleep-1"), await broker.session("asleep-2")];
+  await days(29);
+  for (const { id } of asleep) run("UPDATE peers SET last_seen = ? WHERE id = ?", new Date(broker.clock.now() - (id === asleep[0].id ? 31 : 29) * DAY).toISOString(), id);
+  const cleaning = broker.clean();   // Deletes the first one and lets requests in.
+  broker.clock.advance(4 * DAY);
+  await cleaning;
+  check("nor one that only looks old because the computer slept during a clean-up", !exists("peers", asleep[0].id) && exists("peers", asleep[1].id));
 
   for (let i = 0; i < 250; i++) run("INSERT INTO messages (from_id, body, seq, created_at) VALUES ('x', '', 0, '2026-01-01T00:00:00.000Z')");
   let turns = 0, over = false;

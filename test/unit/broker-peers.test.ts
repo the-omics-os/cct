@@ -95,6 +95,10 @@ console.log("--- Coming and going");
   const last = await b.unregister();
   check("the last one leaves: offline at once, still a member", last.data.unregistered === true && last.data.connections_remaining === 0 && !isOnline(a.id) && peer(a.id).status === "dead" && inPool("p1", a.id));
   check("its connections are gone", all("SELECT 1 FROM peer_connections WHERE peer_id = ?", a.id).length === 0);
+  const kept = await broker.session("P9"), ended = await broker.session("P9");
+  await ended.unregister();
+  await kept.post("/peer/rekey", { session_key: "P9-2" });
+  check("a rekey does not bring back the process that has ended", (await kept.unregister()).data.connections_remaining === 0 && !isOnline(kept.id));
   // What a broker of 0.2.x leaves behind: death ended the membership, and the empty pool was archived.
   const died = peer(a.id).died_at!;
   run("UPDATE pool_members SET status = 'left', left_at = ? WHERE peer_id = ?", died, a.id);
