@@ -22,6 +22,7 @@ export class Claude extends HookRunner {
   onWake: (line: string) => Promise<unknown> = () => this.tool("mcp__cct__cct_check_messages");
   private lines: string[] = [];
   private failed = new Set<number>();
+  private since = 0;
   private turn: Promise<void> = Promise.resolve();
 
   constructor(agent: Agent, rows: ConstructorParameters<typeof HookRunner>[1], dir?: string) { super(agent, rows, dir); this.session = agent.key; }
@@ -44,7 +45,7 @@ export class Claude extends HookRunner {
 
   private wake(line: string): void {
     const wake = wakeOf(line, this.busy);
-    const broken = wakeRule(this.wakes, wake, this.failed.delete(wake.id));
+    const broken = wakeRule(this.wakes.slice(this.since), wake, this.failed.delete(wake.id));
     if (broken) this.violation(broken);
     this.wakes.push(wake);
     this.lines.push(line);
@@ -59,6 +60,12 @@ export class Claude extends HookRunner {
       if (this.busy) await this.stop();
     })();
   }
+
+  /**
+   * Earlier wakes may come again. SessionStart does this by itself; a test calls it where only it knows that a message comes back:
+   * a check that was cancelled, a restored database.
+   */
+  announceAgain(): void { this.since = this.wakes.length; }
 
   /** Waits until no wake turn runs. */
   async settled(): Promise<void> { for (let turn; turn !== this.turn;) { turn = this.turn; await turn; } }
@@ -98,6 +105,7 @@ export class Claude extends HookRunner {
   /** SessionStart as the program sends it: `clear`, `resume`, `fork` with a new session ID in the running window, `compact` with the old one. */
   async sessionStart(source: "startup" | "resume" | "clear" | "fork" | "compact", session = source === "clear" || source === "fork" ? randomUUID() : this.session): Promise<void> {
     this.session = session;
+    if (source !== "startup") this.announceAgain();
     await this.send("SessionStart", { source, model: "claude-haiku-5-5" });
   }
   /** The program was closed or killed: a new process with `--resume <session>`. In a program that still runs only the server starts again. */

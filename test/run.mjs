@@ -11,7 +11,7 @@
 //   test: fast                       also runs in `fast` (e2e only)
 //   test: cases --case a; --case b   runs once per case with these arguments
 // test/expected-fail.json lists what cannot pass yet: {"e2e/x.test.ts": "reason"} for a file, {"e2e/x.test.ts": {"name of a check": "reason"}}
-// for single checks. An expected failure that passes is a failure.
+// for single checks. An expected failure that passes is a failure, and so is a listed file that ends without a FAIL line.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -89,7 +89,11 @@ function judge(file, { code, output, timedOut, left }) {
   const plan = expected[relative(TEST, file)];
   const failing = [...output.matchAll(/^\s*FAIL:?\s+(.+)$/gm)].map((match) => match[1].trim());
   if (plan && code !== 2) {
-    if (typeof plan === "string") return code ? ["failed as expected", plan] : ["failed", `passes, but expected-fail.json lists it: ${plan}`];
+    if (typeof plan === "string") {
+      if (!code) return ["failed", `passes, but expected-fail.json lists it: ${plan}`];
+      // A file that only crashed did not test what the list says.
+      return code === 1 && failing.length ? ["failed as expected", plan] : ["failed", `exit ${code} without a failed check`];
+    }
     const known = Object.keys(plan), wrong = failing.filter((name) => !known.includes(name)), fine = known.filter((name) => !failing.includes(name));
     if (fine.length) return ["failed", `passes, but expected-fail.json lists it: ${fine.join("; ")}`];
     if (!wrong.length && code === 1) return ["failed as expected", known.map((name) => `${name}: ${plan[name]}`).join("; ")];

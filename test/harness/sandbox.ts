@@ -81,7 +81,10 @@ export class Agent {
 
   /** Starts the agent program without its server, if it does not run. */
   async startHost(): Promise<void> {
-    if (this.options.host) this.host = this.options.host.host;
+    if (this.options.host) {
+      if (this.host !== this.options.host.host) this.slot = 0;   // A new program knows nothing of the old slot.
+      this.host = this.options.host.host;
+    }
     if (this.host?.alive) return;
     this.host = await Host.start(this.box.root, this.runtime, { env: this.env, args: this.options.args, tty: this.options.tty, cwd: this.box.work, record: (pid) => this.box.record(pid) });
     this.box.hosts.add(this.host);
@@ -253,8 +256,10 @@ export class Sandbox {
     const path = join(this.root, "broker.log"), answers = async () => (await request(`${this.url}/health`, { method: "GET", ms: 1_000 })).status === 200;
     let exit: number | null = null;
     for (let attempt = 1; attempt <= 5; attempt++) {
-      if (this.noted()) {
-        if (!o.repo && !o.env) { this.brokerPid = this.noted(); return; }
+      // A broker of 0.2.x writes no broker.json; a second one beside it would find the port taken and /health answering.
+      const running = this.noted() || (this.known().get(this.brokerPid)?.alive() ? this.brokerPid : 0);
+      if (running) {
+        if (!o.repo && !o.env) { this.brokerPid = running; return; }
         await this.stopBroker();
       }
       const log = openSync(path, "a", 0o600);

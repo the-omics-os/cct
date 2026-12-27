@@ -235,6 +235,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
     seed, ops, accepted, deliveries, lost, lostKind: kind, swallowedHistoryOnly: swallowedOnly.size, repeats, unmarkedRepeats, misdelivered, refused, unknown,
     identity, most, counts, seconds: Number(((performance.now() - began) / 1000).toFixed(1)), broken: left ? [...broken, left] : broken,
   }));
+  if (broken.length || left) console.error(`FAIL loss seed ${seed}: ${[...broken, left].filter(Boolean).join(", ")}`);
   return !broken.length && !left;
 }
 

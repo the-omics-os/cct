@@ -19,6 +19,11 @@ if (process.argv[2] === "victim") {   // Is killed below while everything runs.
 
 const box = await sandbox();
 await box.startBroker();
+const first = box.brokerPid;
+await box.startBroker();
+check("startBroker() keeps a running broker", box.brokerPid === first);
+await box.startBroker({ env: {} });
+check("and replaces it if the test asks for a certain one", box.brokerPid !== first && !alive(first) && box.brokerAlive);
 const a = await box.agent("a"), b = await box.agent("b"), id = a.id;
 const send = async (n: number) => { const { ok, text } = await surface.send(b, a.id, `tok-${n}-end`); if (!ok) throw new Error(text); };
 
