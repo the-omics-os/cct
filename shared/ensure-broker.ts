@@ -68,11 +68,16 @@ export async function startBroker(env: NodeJS.ProcessEnv, client = new BrokerCli
   child.once("error", (error) => { failed = error.message; });
   // Exit 3 (port taken) and 4 (lock held) mean that another broker won; only 1 is a failed start.
   child.once("exit", (code) => { if (code === 1) failed = brokerErrorTail() || "the broker exited with code 1"; });
-  for (const end = Date.now() + START_MS; Date.now() < end;) {
+  let last = Date.now(), end = last + START_MS;
+  while (last < end) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     const probe = await probeBroker(client);
     if (probe.state === "up") return probe.health;
     if (failed) throw new BrokerStartError(failed);
+    const now = Date.now();
+    // One round takes PROBE_MS at most. If it took this long, the computer slept, and the broker had no time either.
+    if (now - last > START_MS) end = now + START_MS;
+    last = now;
   }
   throw new BrokerStartError(brokerErrorTail() || `no broker answered within ${START_MS / 1000} s`);
 }

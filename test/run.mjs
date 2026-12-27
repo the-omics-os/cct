@@ -78,18 +78,21 @@ async function run({ argv, env, limit }) {
   const child = spawn(argv[0], argv.slice(1), { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   running.add(child.pid);
   let output = "", timedOut = false;
-  const began = Date.now(), awake = performance.now();
+  const began = performance.now();
+  // On macOS every clock of Node.js goes on while the computer sleeps, so only a late tick shows it.
+  let slept = false, last = Date.now();
+  const tick = setInterval(() => { slept ||= Date.now() - last > 20_000; last = Date.now(); }, 1_000);
   child.stdout.on("data", (data) => { output += data; });
   child.stderr.on("data", (data) => { output += data; });
   const timer = setTimeout(() => { timedOut = true; killGroup(child.pid, "SIGTERM"); setTimeout(() => killGroup(child.pid, "SIGKILL"), 3_000).unref(); }, limit * 1000);
   const code = await new Promise((ok) => child.on("exit", (exit) => ok(exit ?? -1)).on("error", (error) => { output += error.message; ok(-1); }));
   clearTimeout(timer);
+  clearInterval(tick);
   for (let i = 0; i < 20 && groupAlive(child.pid); i++) await pause(100);
   const left = groupAlive(child.pid) ? members(child.pid) : "";
   killGroup(child.pid, "SIGKILL");
   running.delete(child.pid);
-  const seconds = (performance.now() - awake) / 1000;
-  return { code, output, timedOut, left, seconds, slept: Date.now() - began - seconds * 1000 > 5_000 };
+  return { code, output, timedOut, left, seconds: (performance.now() - began) / 1000, slept };
 }
 
 function judge(file, { code, output, timedOut, left }) {
