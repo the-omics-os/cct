@@ -1,5 +1,5 @@
 // test: cases sweep; keys; claims
-// F-R6, F-R7 and claims: what one sweep of 0.2.10 does with sessions that the new broker stored as offline; an identity with two
+// What one sweep of 0.2.10 does with sessions that the new broker stored as offline; an identity with two
 // keys over a rollback; tasks of those who left a pool under 0.2.10.
 import { check, finish } from "../harness/check.ts";
 import { clockBroker } from "../harness/clock.ts";

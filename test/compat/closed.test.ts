@@ -1,5 +1,5 @@
 // test: cases v0.2.4; v0.2.10
-// M18: sessions that were closed before the swap, among them the last member of a pool, and are resumed after it, some still as old
+// Sessions that were closed before the swap, among them the last member of a pool, and are resumed after it, some still as old
 // versions and some updated: same ID, pools and unread mail. Until they return nobody can take the name of their pool.
 import { check, finish } from "../harness/check.ts";
 import { codex } from "../harness/codex-host.ts";

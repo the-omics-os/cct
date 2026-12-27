@@ -1,4 +1,4 @@
-// M13: the broker runs with another time zone and language than the sessions, and no old session is taken for gone. 40 real seconds
+// The broker runs with another time zone and language than the sessions, and no old session is taken for gone. 40 real seconds
 // count as 80 for the broker: the heartbeats of 0.2.x, every 15 s, then stay inside its lease of 45 s.
 // Beside them sessions of other machines, whose process numbers mean nothing here or belong to a program of this one.
 import { writeFileSync } from "node:fs";

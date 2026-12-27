@@ -1,4 +1,4 @@
-// RB1 and RB2 of the runbook: `cct kill` of 0.3.0, then `start` of 0.2.10, while sessions of both versions run. The new sessions do not
+// The rollback as it is typed: `cct kill` of 0.3.0, then `start` of 0.2.10, while sessions of both versions run. The new sessions do not
 // bring the new broker back, they poll and can still be woken. One sweep of 0.2.10 later everybody is in the pool. Then forward again.
 import { spawnSync } from "node:child_process";
 import { check, finish } from "../harness/check.ts";
@@ -47,6 +47,8 @@ same("a message starts one turn of its idle session", woken.join(), "2");
 await sleep(31_000);   // Its sweep comes every 30 s and compares process numbers and start times.
 await status("after a sweep");
 same("the same members", members(), everybody);
+// Somebody whom that broker takes for gone is a member again some seconds later, but it tells the pool.
+same("and nobody was gone in between", sql(box.dir, "SELECT body FROM messages WHERE from_id = 'system' AND body LIKE '%connected.'").map(({ body }) => body).join(), "");
 same("the message for the one that is away still waits", sql(box.dir, "SELECT COUNT(*) c FROM message_recipients WHERE peer_id = ? AND read_at IS NULL", away.id)[0].c, 1);
 
 console.log("--- Forward again");

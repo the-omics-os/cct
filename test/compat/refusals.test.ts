@@ -1,5 +1,5 @@
 // test: cases session; running; commands
-// M22: no command and no automatic start opens a protected broker or silences old sessions. A refusal changes nothing.
+// No command and no automatic start opens a protected broker or silences old sessions. A refusal changes nothing.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

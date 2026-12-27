@@ -1,4 +1,4 @@
-// R1 to R4: data of 0.2.10, migrated (once with a crash in the middle), used with every new feature, reopened by 0.2.10, where the
+// Data of 0.2.10, migrated (once with a crash in the middle), used with every new feature, reopened by 0.2.10, where the
 // old sessions send, check, use pools and come back, and then by the new broker again.
 import { cpSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ for (const agent of [dev, third]) await surface.join(agent, "team");
 await surface.send(lead, dev.id, "tok-1-end");
 await box.stopBroker();
 
-console.log("--- R3, R4: killed in the migration, then migrated");
+console.log("--- Killed in the migration, then migrated");
 const died = await box.startBroker({ repo: REPO, env: { CCT_TEST_CRASH: "migrate" } }).then(() => false, () => true);
 check("the broker died inside the migration", died && columns().v === 0);
 await box.startBroker({ repo: OLD });
@@ -59,7 +59,7 @@ await neo.stop();
 await extra.stop();
 await box.stopBroker();
 
-console.log("--- R1: 0.2.10 reopens");
+console.log("--- 0.2.10 reopens");
 await box.startBroker({ repo: OLD });
 same("old sessions keep their IDs and names", `${(await whoami(lead)).name} ${(await whoami(dev)).name}`, `${leadName} ${devName}`);
 const got = await surface.check(dev);
@@ -76,7 +76,7 @@ check("  and its pools", (await dev.tool("cct_list_pools")).includes(devName));
 sound("under 0.2.10");
 await box.stopBroker();
 
-console.log("--- R2: forward again");
+console.log("--- Forward again");
 await box.startBroker({ repo: REPO });
 check("no second migration and no new backup", columns().v === 1 && backups().join() === [first, ...backups().slice(1)].join() && backups().length === 2, backups().join());
 const byOld = sql(box.dir, "SELECT to_id, from_name, reply_to, urgency, client_key FROM messages WHERE body = 'tok-8-end'")[0];
@@ -88,7 +88,7 @@ const back = await box.agent("away", { repo: REPO });
 check("what waited for a session that was away is still there", (await surface.check(back)).tokens.includes(3));
 sound("forward");
 
-console.log("--- R4: the first backup");
+console.log("--- The first backup");
 const beside = await sandbox();
 cpSync(join(box.dir, "backups", first), join(beside.dir, "cct.db"));
 await beside.startBroker({ repo: OLD });

@@ -1,5 +1,5 @@
 // test: cases v0.2.10; 018b41a
-// M7: the hook scripts of an old version, as they stay installed until `cct install`, with the files of a new server. The Claude hook of
+// The hook scripts of an old version, as they stay installed until `cct install`, with the files of a new server. The Claude hook of
 // 0.2.10 never spoke, because its server wrote no final newline; now it refuses every call until the inbox is read, as it was meant to.
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";

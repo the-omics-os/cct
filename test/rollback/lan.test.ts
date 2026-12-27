@@ -1,4 +1,4 @@
-// F-R9: rollback of a broker that serves other machines, with the commands of the runbook, and forward again. The token is demanded
+// Rollback of a broker that serves other machines, with the commands that a user types, and forward again. The token is demanded
 // throughout, and an old session elsewhere goes on.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";

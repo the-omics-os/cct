@@ -1,6 +1,6 @@
 // test: cases two-processes; own-broker; disarmed; services; cli v0.2.4; cli v0.2.10
-// M11: an old and a new process of one session. M10: an old session starts its own broker on the migrated database; in a folder that the
-// runbook disarmed it starts the new one. M19: services without a token on an upgraded database. M16: the new command line with an old broker.
+// An old and a new process of one session. An old session starts its own broker on the migrated database; in a
+// folder whose broker.ts was replaced by two lines it starts the new one. Services without a token on an upgraded database. The new command line with an old broker.
 import { spawnSync } from "node:child_process";
 import { cpSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

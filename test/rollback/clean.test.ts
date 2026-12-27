@@ -1,4 +1,4 @@
-// R5: rows that the clean-up, a removal and the end of a pool take away, then 0.2.10 on what is left. The clock of the new broker is
+// Rows that the clean-up, a removal and the end of a pool take away, then 0.2.10 on what is left. The clock of the new broker is
 // 40 days ahead of the data, so that everything is old enough.
 import { check, finish } from "../harness/check.ts";
 import { clockBroker } from "../harness/clock.ts";

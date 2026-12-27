@@ -1,5 +1,5 @@
 // test: cases v0.2.4 v0.2.4 0; v0.2.4 v0.2.4 2; v0.2.10 v0.2.10 0; v0.2.10 v0.2.10 2; v0.2.10 v0.2.10 20; v0.2.8 v0.2.8 0; 018b41a v0.2.4 0
-// M4 and M12: the broker under running sessions of an old version is replaced, without a gap (`cct restart`) or with one of some
+// The broker under running sessions of an old version is replaced, without a gap (`cct restart`) or with one of some
 // seconds, and tools are called meanwhile. No session ends, and IDs, names, pools and unread mail stay. Arguments: server, broker, gap.
 import { check, finish } from "../harness/check.ts";
 import { sleep } from "../harness/env.ts";

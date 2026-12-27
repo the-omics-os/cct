@@ -1,6 +1,6 @@
 // test: cases foreign v0.2.4; foreign v0.2.10; beside; swaps
-// A broker that serves other machines, reached through an address of this machine that is not loopback. M20: old sessions elsewhere,
-// among them one whose process number means nothing here. M21: an old broker cannot settle beside the new one. 10 warm swaps.
+// A broker that serves other machines, reached through an address of this machine that is not loopback. Old sessions elsewhere,
+// among them one whose process number means nothing here. An old broker cannot settle beside the new one. 10 warm swaps.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

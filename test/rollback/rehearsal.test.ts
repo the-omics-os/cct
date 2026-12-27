@@ -1,5 +1,5 @@
 // test: cases synthetic; damaged; refusals
-// E.4: scripts/rehearse-upgrade.mjs on a database with 200,000 messages made by 0.2.10, on a damaged copy, and against what it must
+// scripts/rehearse-upgrade.mjs on a database with 200,000 messages made by 0.2.10, on a damaged copy, and against what it must
 // refuse. It leaves no process and no file, and the source is as it was.
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs";
@@ -64,7 +64,7 @@ if (WHAT === "synthetic") {
   const done = rehearse(await standard());
   check(`rehearsal of ${MESSAGES} messages`, done.code === 0, `${done.out}${done.err}`);
   console.log(`     ${done.out.trim()}`);
-  check("it prints what the runbook expects", new RegExp(`^rehearsal ok: 3 peers, 2 pools, 4 memberships \\(2 restored\\), ${unread} unread; migration \\d+ ms; old broker reopened it without changes$`, "m").test(done.out), done.out);
+  check("it prints what it found", new RegExp(`^rehearsal ok: 3 peers, 2 pools, 4 memberships \\(2 restored\\), ${unread} unread; migration \\d+ ms; old broker reopened it without changes$`, "m").test(done.out), done.out);
   check("the source is as it was", hash() === before);
   nothingLeft();
 }

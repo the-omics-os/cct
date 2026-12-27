@@ -1,4 +1,4 @@
-// RB3: `cct uninstall` of 0.3.0, then `install` of 0.2.10, in this order. Claude and Codex are back on the old programs, nothing names
+// `cct uninstall` of 0.3.0, then `install` of 0.2.10, in this order. Claude and Codex are back on the old programs, nothing names
 // the new ones, and what the user had stays. Only files in a private HOME are written.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
