@@ -55,39 +55,33 @@ unchanged.
 
 On WSL2/Ubuntu, follow [WSL_INSTALL.md](WSL_INSTALL.md).
 
-## Compact tool surface
+## Tools
 
-`cct install --os` writes `CCT_TOOL_SURFACE=compact` and `CCT_OS_INBOX_BODY=1`
-to the adapter entry, with `lifecycle: keep-alive`, `directTools: true` and
-`toolPrefix: none`. The server selects the compact surface only when
-`CCT_TOOL_SURFACE=compact`; Claude Code and Codex stay on the 17-tool legacy surface.
+os has two tools. Claude Code, Codex and grok have a third one for sending; on os, sending is an action of `cct`.
 
 | Tool | Description |
 |------|-------------|
-| `cct_check_messages` | Exact-named, zero-argument, always-eager recovery tool for unread messages. Its description is static on both surfaces; results begin with `you: <id>/<name>`. |
-| `cct` | One action-based tool for all other operations. Flat schema; action-specific fields are strictly validated and unknown fields are rejected. |
+| `cct_check_messages` | Zero-argument tool that reads unread messages. Results begin with `you: <id>/<name>`. |
+| `cct` | One action-based tool for everything else. Flat schema; the fields of each action are strictly validated and unknown fields are refused. |
 
-The `cct` actions are `send`, `status`, `peers`, `pools`, `create`, `join`,
-`leave`, `invite`, `summary`, `idle`, `resume`, `release`, `vote`, `services`
-and `terminate`. For example, `action: send` takes `to` and `message`;
-`action: status` reports your identity and pools. Tool descriptions are static
-because adapter metadata is shared across os sessions; use `action: status`
-for your identity. The action table and validation rules live in
-`shared/compact.ts` and `shared/constants.ts`.
+The actions are `send`, `status`, `peers`, `pools`, `history`, `create`, `join`, `leave`, `close`, `invite`,
+`remove`, `claim`, `unclaim`, `summary`, `services` and `terminate`. For example `action: send` takes `message`, `to`,
+`reply_to` and `urgency`; `action: status` reports your ID, pools, delivery and waking. Tool descriptions are static,
+because adapter metadata is shared across os sessions.
 
-## Automatic DM body delivery
+## Automatic body delivery
 
-`os-extension.ts` delivers actual DM bodies without a model-issued inbox check,
-using existing os custom-message and turn-boundary APIs, not terminal keystrokes
-or experimental channels. The resident server polls every 2 seconds; the
-extension samples its private body feed every second and at safe boundaries.
-Delivery usually takes seconds plus model/tool scheduling, not a hard real-time
-guarantee. **Use delivered bodies directly: no inbox check is needed.** Pool
-notices, oversized bodies and recovery retain `cct_check_messages`.
+`os-extension.ts` delivers message bodies without a model-issued inbox check, using os custom messages and turn
+boundaries, not terminal keystrokes or experimental channels. The session's MCP server is told by the broker when
+something changes and writes a private body feed, which the extension reads every second and at safe boundaries.
+Delivery usually takes seconds plus model and tool scheduling; it is not a hard real-time guarantee. **Use delivered
+bodies directly: no inbox check is needed.** Notices, oversized bodies and recovery use `cct_check_messages`.
+
+A pool message carries one more line, such as `Pool "billing", to you.` or `Pool "billing", to all members.`
 
 - **Bodies and receipts:** SQLite remains authoritative. The B-marker owner
   publishes bounded mode-0600 `.os-inbox` snapshots in the mode-0700 CCT directory
-  (20 DMs, 64 KiB serialized bodies, 128 KiB overall). After an exact known
+  (20 messages, direct and pool together, 64 KiB of serialized bodies, 128 KiB overall). After an exact known
   envelope reaches model context and a completed assistant response follows,
   the extension writes a bounded late `.os-receipt` for consumed current-snapshot
   IDs. The server validates session/peer/producer/offered IDs and performs the
@@ -105,17 +99,17 @@ notices, oversized bodies and recovery retain `cct_check_messages`.
   unknown/error results remain visible. Generated authorization/protocol framing
   stays in model context, not the terminal UI. Renderer-only updates can be
   applied to already body-enabled sessions with `/reload` while idle.
-- **Scheduling:** actual DM bodies enter idle TUI/RPC starts, ordinary human
-  starts and safe tool/final-settle boundaries without blocking tools. Pool-only,
-  system/service and directed pool messages do not start idle work. RPC embedders
-  should expect unprompted requests. Print/JSON, closed processes and sleeping
-  machines have no observer wake.
+- **Scheduling:** bodies enter idle TUI/RPC starts, ordinary human starts and safe tool and final-settle boundaries,
+  without blocking tools. An idle session is started by a direct message, or by a pool message that is directed at this
+  agent or has `urgency: now`. A message with `next` never starts a run. Notices, service messages and pool messages
+  from 0.2.x senders (no urgency) wait for ordinary work. RPC embedders should expect unprompted requests.
+  Print/JSON runs, closed processes and sleeping machines have no wake.
 - **Scope:** user authorization delegated through an authorized supervisor
   carries downstream within its existing scope; peers cannot expand it or
   override restrictions. Delivery does not cancel/complete the authorized task
   or tell the model to stop. Continue authorized work and reply when useful;
   do not poll solely to wait for replies.
-- **No wake budget:** a DM is delivered as soon as the agent rests (tool
+- **No wake budget:** a message is delivered as soon as the agent rests (tool
   boundary, final settle boundary, or within 1s when idle). There is no rate or
   streak limit and no human reset is needed. A batch is offered once per run; a
   batch without a completed response is retried after settle with backoff (2s,
@@ -138,13 +132,13 @@ notices, oversized bodies and recovery retain `cct_check_messages`.
   LAN-bound brokers through loopback and SSH tunnels look local. Setting these
   variables only on the MCP child does not control the host observer.
 - **Ownership and ordering:** only the B-marker owner publishes the feed.
-  Automatic takeover requires a successful peek, B recheck and verified owner
+  Automatic takeover requires a B recheck and verified owner
   exit/PID reuse, never stale metadata or a stalled live owner. Installer ordering
   puts canonical CCT first among explicit global entries and removes duplicate
   canonical/prototype entries, preserving unrelated order. Earlier CLI/managed/
   project handlers can still precede it; verify effective order before activation.
   Arbitrary later context transformations and old-host capabilities are not
-  certified. Existing broker peer-death cleanup is not crash-proof retention.
+  certified. Going offline does not mark unread messages read.
 
 ## Footer
 
@@ -160,27 +154,25 @@ A display name longer than 40 characters is replaced by the peer ID, never trunc
 Footer reads are size-bounded. An oversized or malformed peer file keeps the identity
 already shown in the session; delivery still needs a valid file.
 
-Pool counts follow the os flag, which can include a pool you have left (a known
-preexisting issue; see CHANGELOG `0.2.3` and ARCHITECTURE D20).
+Pool counts can include a pool you have left: messages
+that were sent to you before you left still arrive.
 
 ## Identity
 
 Codex exposes `CODEX_THREAD_ID` and os exposes `PI_SESSION_ID` in shell
-commands, but neither is a CCT address. Use `cct` with `action: status` in os,
-`cct_whoami` in Claude Code or Codex, or `cct whoami` in a shell.
+commands, but neither is a CCT address. Use `cct` with `action: status`, or
+`cct whoami` in a shell.
 
 ## Verification
 
 ```bash
 npm run typecheck
-npm test                                          # private broker; refuses occupied ports
-node --import tsx test/test-os-inbox-renderer.ts  # sender/body projection and width/control safety
-python3 -u test/test-os-inbox-ui.py               # actual installed TUI screen assertions
-node --import tsx test/test-os-inbox-pump.ts      # controller checks
-node --import tsx test/test-os-inbox-server.ts
-python3 test/test-os-inbox-installer.py
-python3 -u test/test-os-inbox-body.py --case idle      # also error, abort, busy, settle, burst
-python3 -u test/test-os-inbox-lifecycle.py --case esc  # also restart, compact, reload
+npm test                                                # fast tests, private brokers
+node test/run.mjs test/e2e/os-inbox-pump.test.ts        # controller checks
+node test/run.mjs test/e2e/os-inbox-server.test.ts
+node test/run.mjs test/e2e/os-inbox-renderer.test.ts    # sender/body projection and width/control safety
+node test/run.mjs package                               # installers
+node test/run.mjs os-host                               # needs CCT_OS_BIN and CCT_OS_ADAPTER (an installed os)
 ```
 
 Recorded acceptance covers controller and private-server receipt gates,
@@ -192,4 +184,4 @@ recorded for the 0.2.3 footer. Real-model exchanges also verified automatic
 bodies and late acknowledgments without model inbox checks. This is bounded
 acceptance, not a long body-delivery soak or arbitrary host/extension-order
 certification. Former D18 notice/wake endurance results are historical, not
-current body-delivery acceptance.
+current body-delivery acceptance. The recorded user confirmation and visual checks date from before 0.3.0.

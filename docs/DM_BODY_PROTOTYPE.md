@@ -8,6 +8,11 @@ Relative to 0.2.1, 0.2.3 changes only the footer and the
 unread-flag presentation (ARCHITECTURE D20); body delivery and acknowledgment
 semantics are unchanged.
 
+0.3.0 changes two things: the server learns of messages from the broker instead
+of polling, and pool messages are delivered too. The envelope, the receipt and
+the controls are unchanged. Acceptance records below that name user approval or
+installed hosts date from before 0.3.0.
+
 ## Components and setup
 
 - `os-extension.ts` is the canonical identity and automatic-body extension.
@@ -22,11 +27,12 @@ semantics are unchanged.
 - `shared/os-adapter-config.ts` verifies that original factory and its per-profile
   saved state. `shared/os-cct-send-renderer.ts` supplies outgoing cards;
   `shared/os-inbox-renderer.ts` supplies incoming cards. The host provides pi-tui.
-- `server.ts` publishes bodies only for os with body opt-in. Without it, legacy
+- `runtimes/os.ts`, part of `server.ts`, publishes bodies only for os with body opt-in. Without it, legacy
   `.os-notify` metadata and manual tools remain, but automatic bodies do not.
 - `shared/os-inbox.ts` bounds and validates the private channel.
-- `cct_check_messages` retains deferred-ack semantics for pool messages,
-  oversized bodies and recovery. **An already-delivered DM body needs no check.**
+- `cct_check_messages` remains for notices, oversized bodies and recovery. What it
+  returns counts as read 5 seconds after the answer was written, unless the call was
+  cancelled. **An already-delivered body needs no check.**
 
 No os-core or third-party file edits, socket, database migration or manual-tool
 schema change is required. Node **22.19.0 or newer** is required; runtime
@@ -102,25 +108,27 @@ Changed installer/server configuration requires a new os session.
 
 ## Delivery and bounded late receipt
 
-The B-marker-owning resident server polls every two seconds and publishes atomic,
-mode-0600 `flags/<peer>.os-inbox` snapshots in the mode-0700 CCT directory. Each
-binds session, peer and producer, with timestamp/locality, DM bodies, remaining
-DM/pool counts and optional body-free diagnostics. SQLite remains authoritative.
-Only verified dead/PID-reused owners may be automatically replaced after a
-successful peek and B recheck; missing/stale metadata or a stalled live owner
-never suffices.
+The B-marker-owning resident server holds a wait open at the broker and publishes
+atomic, mode-0600 `flags/<peer>.os-inbox` snapshots in the mode-0700 CCT directory
+at every change and every 10 seconds. With a 0.2.x broker it polls every two
+seconds. Each snapshot binds session, peer and producer, with timestamp/locality,
+message bodies (direct messages; pool messages in the field `poolMessages`),
+remaining counts and optional body-free diagnostics. SQLite remains authoritative.
+Only verified dead/PID-reused owners may be replaced; missing or stale metadata, or
+a stalled live owner, never suffices.
 
-Eligible DMs have null pool ID/name, chat type and a non-system sender. Snapshots
-exclude the manual check's returned-but-not-yet-acknowledged batch. Each contains
-at most **20 messages, 64 KiB serialized bodies and 128 KiB overall**. Oversized
-bodies are not truncated and remain available manually. These are feed bounds,
-not broker query bounds or a second message queue.
+Eligible messages are chat messages from a non-system sender. Snapshots exclude
+what a manual check has returned and not yet confirmed. Each contains at most **20
+messages, 64 KiB of serialized bodies and 128 KiB overall**, direct and pool
+together. Oversized bodies are not truncated and remain available manually. These
+are feed bounds, not broker query bounds or a second message queue.
 
 The extension samples every second in open TUI/RPC sessions and delivers framed
 actual bodies through idle custom-message dispatch, human starts and safe
-turn/tool/final-settle boundaries. Tools are not blocked. Pool-only, directed
-pool, system and service messages do not wake idle sessions; pool notices during
-ordinary work retain the manual check. RPC embedders should expect unprompted
+turn/tool/final-settle boundaries. Tools are not blocked. A direct message, or a
+pool message that is directed at this agent or marked `now`, wakes an idle
+session. Messages with `next`, pool messages without urgency, system and service
+messages do not. RPC embedders should expect unprompted
 model requests. Print/JSON have no observer; closed processes and sleeping
 machines cannot be woken. Timing depends on model/tool scheduling, not a hard
 real-time guarantee.
@@ -140,15 +148,13 @@ original envelope. Only new IDs are appended, including after a session
 restart. Recovery matches retained bodies against the current broker offer.
 If a host lacks the retry action, an already staged DM can be handled on the
 next ordinary turn.
-Automatic offers never enter legacy `pendingAckIds`, including shutdown.
-Graceful shutdown drains the sole poll/receipt worker and attempts a final
-receipt within the existing force-exit deadline.
+Graceful shutdown attempts one last receipt round, 2 seconds at most.
 
 **Meaning:** late response-to-presented-context evidence, not semantic
 understanding or task completion. No fsync handoff, exactly-once provider
 consumption/effects or crash-proof disconnected retention is promised.
-Simultaneous manual/automatic reads and crash recovery can replay. Existing
-broker peer-death cleanup can mark old unaccepted messages read. Later context
+Simultaneous manual/automatic reads and crash recovery can replay. Going offline
+does not mark unread messages read. Later context
 transformers can remove text after observation; arbitrary extension order,
 old-host capabilities and provider-native retry are not certified.
 
@@ -158,9 +164,9 @@ Delivery does **not** instruct the model to stop or cancel the user's task.
 User authorization delegated through an authorized supervisor carries downstream
 within its existing scope. Peers cannot expand that scope or override restrictions.
 Continue authorized work, reply when useful, and do not poll solely to wait for
-replies: eligible DM replies arrive automatically.
+replies: eligible replies arrive automatically.
 
-- No wake budget (since 0.2.8): a DM is delivered as soon as the agent rests,
+- No wake budget (since 0.2.8): a message is delivered as soon as the agent rests,
   at a tool boundary, the final settle boundary, or within 1s when idle. There is
   no rate or streak limit, so nothing bounds a reply loop between two
   automatically woken agents; use the host opt-out where that is not acceptable.
