@@ -15,7 +15,13 @@ AGENT = HOME_DIR / ".os/agent"
 AGENT.mkdir(parents=True)
 settings_path, mcp_path = AGENT / "settings.json", AGENT / "mcp.json"
 settings_path.write_text(json.dumps({"extensions": ["/synthetic/footer.ts"]}))
-env = {"PATH": os.environ["PATH"], "HOME": str(HOME_DIR),
+# `install --os` wants an installed os, which a test machine may not have: a package that only says so.
+OS_PACKAGE = WORK / "os-package"
+OS_PACKAGE.mkdir()
+(OS_PACKAGE / "package.json").write_text(json.dumps({"name": "@the-omics-os/os", "bin": {"os": "os"}}))
+(OS_PACKAGE / "os").write_text("#!/bin/sh\n")
+(OS_PACKAGE / "os").chmod(0o755)
+env = {"PATH": str(OS_PACKAGE) + os.pathsep + os.environ["PATH"], "HOME": str(HOME_DIR),
        "OS_CODING_AGENT_DIR": str(AGENT), "PI_CODING_AGENT_DIR": str(AGENT),
        "PI_MCP_CONFIG_MODE": "exclusive", "CCT_BROKER": "http://127.0.0.1:1"}
 
