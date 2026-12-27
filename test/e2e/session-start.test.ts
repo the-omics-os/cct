@@ -77,7 +77,7 @@ console.log("--- The end");
 
   const b = await box.agent("b-silent");
   process.kill(box.brokerPid, "SIGSTOP");   // A broker that does not answer, for example after a lost network.
-  const ms = await timed(b.stop("claude-exit"));
+  const ms = await timed(b.stop("EOF"));
   process.kill(box.brokerPid, "SIGCONT");
   check("a silent broker holds up the end by at most 0.3 s", ms < 700, `${ms} ms`);
   same("  the state file is gone", readdirSync(join(box.dir, "sessions")).filter((name) => name.endsWith(`.${b.serverPid}.state`)).length, 0);

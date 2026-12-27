@@ -2,10 +2,10 @@
 // The calls for claims, history, remove and close are tested against the small stand-in of session-helpers.ts.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { FakeBroker, runtime, session, until } from "./session-helpers.ts";
 const { Tools, toolList } = await import("../../session/tools.ts");
-const { CONFIG_PATH } = await import("../../shared/constants.ts");
+const { BROKER_ERR_PATH, CONFIG_PATH } = await import("../../shared/constants.ts");
 
 const never = new AbortController().signal;
 let open: { stop(): Promise<void> }[] = [];
@@ -126,7 +126,7 @@ test("a damaged config.json: no broker is started here, and the agent hears why"
   writeFileSync(CONFIG_PATH, `{"broker":"http://office:7888"`);
   assert.match(noStartReason(local)!, /config\.json is damaged/);
   const dead = new BrokerClient({ url: "http://127.0.0.1:9", port: 9, remote: false });
-  await assert.rejects(ensureBroker(dead), BrokerStartError);
+  await assert.rejects(ensureBroker(dead), (error) => error instanceof BrokerStartError && /damaged/.test(error.message));
   assert.equal(await reviveBroker(dead), false);
   Object.defineProperty(broker, "remote", { value: false });
   broker.faults.set("*", FakeBroker.unreachable());
@@ -134,6 +134,7 @@ test("a damaged config.json: no broker is started here, and the agent hears why"
   writeFileSync(CONFIG_PATH, `{"broker":"http://office:7888"}`);
   assert.match(noStartReason(local)!, /the configured one is now http:\/\/office:7888/);
   assert.equal(await reviveBroker(dead), false);
+  assert.ok(!existsSync(BROKER_ERR_PATH), "no program was started");
 });
 
 test("terminate answers first", async () => {

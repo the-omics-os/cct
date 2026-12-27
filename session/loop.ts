@@ -2,7 +2,7 @@
 // waiters. The server never ends because of the broker, for not every agent program would start it again.
 import type { InboxState, Link, Runtime, Wake } from "../runtimes/types.ts";
 import { type BrokerClient, BrokerUnreachable, type CallOptions, retryDelay } from "../shared/client.ts";
-import { BAD_SECRET, HEARTBEAT_INTERVAL_MS, OLD_BROKER_CHECK_MS, PEER_NOT_FOUND, POLL_INTERVAL_MS } from "../shared/constants.ts";
+import { HEARTBEAT_INTERVAL_MS, OLD_BROKER_CHECK_MS, PEER_NOT_FOUND, POLL_INTERVAL_MS } from "../shared/constants.ts";
 import { reviveBroker } from "../shared/ensure-broker.ts";
 import { wakes } from "../shared/message-rules.ts";
 import type { Answer, PostEndpoints, WaitResponse } from "../shared/types.ts";
@@ -25,7 +25,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** Does the broker say that it does not know the caller? An address without a match has the same code, but another text. */
 const isLost = (answer: Answer<unknown>): boolean => !answer.ok
-  && (answer.code === "bad_secret" || [BAD_SECRET, PEER_NOT_FOUND, `${PEER_NOT_FOUND} or not active`].includes(answer.error));
+  && (answer.code === "bad_secret" || [PEER_NOT_FOUND, `${PEER_NOT_FOUND} or not active`].includes(answer.error));
 
 /** The request of a call without the fields that name the caller. */
 type Without<R> = R extends unknown ? Omit<R, "peer_id" | "peer_secret"> : never;
