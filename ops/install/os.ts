@@ -83,6 +83,26 @@ function assertWritePaths(paths: string[]): void {
   }
 }
 
+const osPaths = () => ({
+  settingsPath: join(resolveOsAgentDir(), "settings.json"), mcpPath: join(adapterDir(), "mcp.json"), statePath: osAdapterConfigPath(),
+});
+
+/** Why the configuration of os cannot be written from here: a normal shell lacks the variables that the os launcher sets. */
+export function osRefusal(): string | undefined {
+  try {
+    assertWritePaths(Object.values(osPaths()));
+  } catch (error) {
+    if (error instanceof Fail) return error.message;
+    throw error;
+  }
+}
+
+/** Does os load an extension of CCT? The answer needs no variable of the launcher. */
+export function osUsesCct(): boolean {
+  const { extensions } = jsonAt(osPaths().settingsPath);
+  return Array.isArray(extensions) && extensions.some((item) => isBody(item) || isWrapper(item));
+}
+
 interface Activation {
   extensions: unknown[];
   config?: OsAdapterConfig;
@@ -154,9 +174,7 @@ function activation(settings: Record<string, any>, installing: boolean): Activat
 }
 
 export function os(context: Context): Change {
-  const settingsPath = join(resolveOsAgentDir(), "settings.json");
-  const statePath = osAdapterConfigPath();
-  const mcpPath = join(adapterDir(), "mcp.json");
+  const { settingsPath, mcpPath, statePath } = osPaths();
   console.log(`os settings: ${settingsPath}`);
   console.log(`os adapter config: ${mcpPath}`);
   console.log(`CCT adapter wrapper state: ${statePath}`);
