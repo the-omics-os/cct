@@ -1,3 +1,4 @@
+// test: fast
 // hook.sh: PreToolUse, UserPromptSubmit and Interrupt of Claude Code, as children of a host process named claude.
 import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

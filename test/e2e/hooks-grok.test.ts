@@ -1,3 +1,4 @@
+// test: fast
 // hook-grok.sh and the status line of grok. The hook gets its event from GROK_HOOK_EVENT.
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,11 +62,10 @@ for (const shell of SHELLS) {
 
   same(at("status line of a session without a peer"), await row("other-session"), "");
   for (const session of ["", "../x", 'a"b']) same(at(`  of session ${JSON.stringify(session)}`), await row(session), "");
-  const killed = join(box.dir, "pidmaps", "grok_1000000_Sat");
-  writeFileSync(killed, "ffff0000|grok-old|grok-session");
-  utimesSync(killed, 2e9, 2e9);
-  same(at("status line beside the pidmap of a killed grok"), await row(), "CCT grok-qupb · wake off\n");
-  rmSync(killed);
+  const killed = [1_000_000, 999_999].map((gone) => join(box.dir, "pidmaps", `grok_${gone}_Sat`));   // Before and after the living one.
+  for (const path of killed) { writeFileSync(path, "ffff0000|grok-old|grok-session"); utimesSync(path, 2e9, 2e9); }
+  same(at("status line beside the pidmaps of a killed grok"), await row(), "CCT grok-qupb · wake off\n");
+  for (const path of killed) rmSync(path);
 
   // A server that writes only pidmap and flag. The flag has no message number.
   files.end();

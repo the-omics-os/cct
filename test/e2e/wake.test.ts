@@ -1,3 +1,4 @@
+// test: fast
 // Whole turns of simulated programs with hooks and waiter: a message wakes an idle session once, and reaches a busy one once.
 // The simulator reports two live waiters, a repeated wake line, two wakes for one message and 8 wakes in a row.
 // The session files are written here; the tests of the session server repeat the main cases with the real one.

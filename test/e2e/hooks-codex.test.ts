@@ -1,3 +1,4 @@
+// test: fast
 // hook-codex.sh, all five events, and the two old entry points. One process named codex serves several chats.
 import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
