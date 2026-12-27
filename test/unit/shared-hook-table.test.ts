@@ -35,7 +35,7 @@ test("a wake hook counts for the user settings and for the project above the fol
   const install = (value: unknown) => writeFileSync(join(dir, "install.json"), typeof value === "string" ? value : JSON.stringify(value));
   const stopIn = (...files: string[]) => install({ schema: 1, roots: [], runtimes: { claude: { stop_in: files } } });
   assert.equal(claudeWakeInstalled("/work/app"), false, "no install.json");
-  for (const value of ["", "{", "null", {}, { runtimes: {} }, { runtimes: { claude: {} } }, { runtimes: { claude: { stop_in: "/work/app" } } }]) {
+  for (const value of ["", "{", "null", {}, { runtimes: {} }, { runtimes: { claude: {} } }, { runtimes: { claude: { stop_in: "/work/app/.claude/settings.json" } } }]) {
     install(value);
     assert.equal(claudeWakeInstalled("/work/app"), false, JSON.stringify(value));
   }

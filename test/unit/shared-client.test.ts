@@ -253,7 +253,7 @@ test("time limits: 5 s and 65 s, on another machine 10 s and 40 s", async () => 
       mock.timers.reset();
     }
   }
-  await unreachable(client().get("/health", { timeoutMs: 20 }));
+  assert.match((await unreachable(client().get("/health", { timeoutMs: 20 }))).message, /within 20 ms/);
 });
 
 test("a wait names its hold time and can be aborted", async () => {
@@ -287,6 +287,13 @@ test("a send whose answer was lost is repeated with the same key", async () => {
   assert.equal(new Set(seen.map((r) => r.body.client_key)).size, 1);
   await client().send({ ...me, to: "lead", body: "x" });
   assert.notEqual(seen[3].body.client_key, seen[0].body.client_key);
+});
+
+test("an aborted send is not repeated", async () => {
+  const stop = new AbortController(), reason = new Error("the session ends");
+  handle = (request) => { request.socket.destroy(); setImmediate(() => stop.abort(reason)); };
+  await assert.rejects(client().send({ ...me, to: "lead", body: "x" }, { signal: stop.signal }), reason);
+  assert.equal(seen.length, 1);
 });
 
 test("a send that never reached the broker is not repeated", async () => {

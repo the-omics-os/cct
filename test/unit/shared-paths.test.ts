@@ -60,19 +60,21 @@ console.log(JSON.stringify([p.PKG_ROOT, p.RUNNING_FROM_SOURCE, p.IS_CHECKOUT, p.
 });
 
 test("node is named by a path that survives an upgrade", () => {
-  const before = process.env.PATH;
+  const before = process.env.PATH, folder = process.cwd();
   const [other, stable] = ["other", "stable"].map((name) => join(dir, name));
   for (const path of [other, stable]) mkdirSync(path);
   writeFileSync(join(other, "node"), "");
   symlinkSync(process.execPath, join(stable, "node"));
   try {
-    process.env.PATH = ["", "relative", join(dir, "missing"), other, stable].join(delimiter);
+    process.chdir(stable); // an empty or relative entry would find this node too
+    process.env.PATH = ["", ".", join(dir, "missing"), other, stable].join(delimiter);
     assert.equal(paths.nodeCommand(), join(stable, "node"));
     process.env.PATH = other;
     assert.equal(paths.nodeCommand(), process.execPath);
     delete process.env.PATH;
     assert.equal(paths.nodeCommand(), process.execPath);
   } finally {
+    process.chdir(folder);
     process.env.PATH = before;
   }
 });

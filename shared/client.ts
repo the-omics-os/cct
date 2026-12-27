@@ -103,7 +103,6 @@ export class BrokerClient {
         const pause = retryDelay(attempt);
         if (Date.now() + pause > until) throw new BrokerUnreachable(error.message, { ...error, written: true });
         await new Promise((resolve) => setTimeout(resolve, pause));
-        options?.signal?.throwIfAborted();
       }
     }
   }
