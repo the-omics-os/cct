@@ -300,7 +300,8 @@ test("codex queue fails or is missing: taken back, once for each message, and wa
   assert.deepEqual([told(), self.wakeText()], ["3", "not ready, codex queue failed"]);
   state(self, 5);
   await second();
-  assert.equal(calls().length, 1);
+  await pause(300);
+  assert.equal(calls().length, 1, "not again for the same message");
   rmSync(join(bin, "codex"));
   const path = process.env.PATH;
   process.env.PATH = bin;
