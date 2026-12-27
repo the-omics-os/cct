@@ -29,8 +29,7 @@ export class Claude extends HookRunner {
 
   private send(event: string, fields: object, tool?: string): Promise<HookAnswer> {
     const input = { session_id: this.session, transcript_path: `${this.agent.env.HOME}/.claude/projects/work/${this.session}.jsonl`, cwd: this.agent.box.work, permission_mode: "auto", hook_event_name: event, ...fields };
-    // Claude Code names itself to its hooks. A hook needs that where /bin/sh stays in between, as dash on Linux does.
-    return this.fire("claude", event, input, { tool, env: { CLAUDE_PID: String(this.agent.host.pid) }, onBackground: (_row, run) => void this.watch(event, run) });
+    return this.fire("claude", event, input, { tool, onBackground: (_row, run) => void this.watch(event, run) });
   }
 
   private async watch(event: string, run: { done: Promise<{ code: number; signal: string | null; stderr: string }>; ended: boolean }): Promise<void> {

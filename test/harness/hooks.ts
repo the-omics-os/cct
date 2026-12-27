@@ -53,7 +53,9 @@ export class HookRunner {
     const rows = this.rows.filter((row) => row.runtime === runtime && row.event === event
       && (o.tool === undefined || !row.matcher || new RegExp(`^(?:${row.matcher})$`).test(o.tool)));
     await Promise.all(rows.map(async (row) => {
-      const run = this.agent.run(["/bin/sh", "-c", hookCommand(row, this.dir)], { input: JSON.stringify(input) + this.ending, env: o.env, limit: Math.min(row.timeout * 1000, 2 ** 31 - 1) });
+      // bash hands over to a single command, as /bin/sh does on macOS, so $PPID and signals are those of the program. dash on Linux
+      // stays in between; the tests of the hooks run that case by itself.
+      const run = this.agent.run(["/bin/bash", "-c", hookCommand(row, this.dir)], { input: JSON.stringify(input) + this.ending, env: o.env, limit: Math.min(row.timeout * 1000, 2 ** 31 - 1) });
       if (row.asyncRewake && o.onBackground) { this.background.push({ run, row, began: Date.now() }); o.onBackground(row, run); return; }
       const { code, signal, stdout, stderr } = await run.done;
       if (code !== 0 || signal || stderr) this.violation(`${row.script} at ${event}: exit ${code} ${signal ?? ""} ${stderr}`);
