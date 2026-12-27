@@ -60,3 +60,10 @@ def stage(adapter, target, log):
     if done.returncode:
         raise RuntimeError(f"npm ci --offline failed. A dependency of {ADAPTER} is probably missing in {cache}; fill it once with "
                            f"`npm ci` in a copy of {adapter.parent}. See {log}: {log.read_text()[-400:]}")
+
+
+def slim(root):
+    """Leaves the logs and the database of a run and takes away what each run builds again, up to 100 MB."""
+    for folder in (root, *(path for path in root.iterdir() if path.is_dir())):
+        for name in ("adapter", "adapter-source", "jiti", "node-compile-cache", f"tsx-{os.getuid()}"):
+            shutil.rmtree(folder / name, ignore_errors=True)

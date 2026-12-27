@@ -10,7 +10,7 @@ live CCT database, reads another agent's messages, or calls an external model.
 from pathlib import Path
 import subprocess, tempfile, json, time, urllib.request, sqlite3, os, re, sys
 sys.dont_write_bytecode=True
-from installed import installed
+from installed import installed, slim
 REPO = Path(__file__).resolve().parents[2]
 ROOT=REPO/"test/fixtures/os"
 NODE,OS_BIN,ADAPTER=installed()
@@ -202,4 +202,5 @@ finally:
         except subprocess.TimeoutExpired:fixture.terminate();fixture.wait(timeout=10)
         fixtureOut.close();fixtureErr.close()
     broker.terminate();broker.wait(timeout=10);brokerlog.close()
+    slim(WORK)
     print("Evidence: "+str(WORK),flush=True)

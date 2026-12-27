@@ -21,7 +21,7 @@ import time
 import urllib.request
 
 sys.dont_write_bytecode = True
-from installed import installed  # noqa: E402
+from installed import installed, slim  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 NODE, OS_BIN, ADAPTER = installed()
@@ -325,4 +325,5 @@ finally:
         session.stop()
     stop_broker(broker)
     broker_log.close()
+    slim(WORK)
     print("EVIDENCE " + str(WORK), flush=True)

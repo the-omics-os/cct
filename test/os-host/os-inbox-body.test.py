@@ -28,7 +28,7 @@ import time
 import urllib.request
 
 sys.dont_write_bytecode = True
-from installed import installed, stage  # noqa: E402
+from installed import installed, slim, stage  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("CCT_PACKAGE_ROOT", HERE)).resolve()
@@ -358,6 +358,7 @@ class Harness:
                    "provider_requests": len(self.events("provider_request")),
                    "evidence_dir": str(self.root), "sidecar_snapshots": self.sidecars}
         (self.root / "receipt.json").write_text(json.dumps(receipt, indent=2))
+        slim(self.root)
         print("OWNED_CLEANUP", json.dumps(cleanup), flush=True)
         if self.passed:
             assert cleanup_ok, cleanup

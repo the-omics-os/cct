@@ -28,7 +28,7 @@ import fcntl
 import termios
 
 sys.dont_write_bytecode = True
-from installed import installed, stage  # noqa: E402
+from installed import installed, slim, stage  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 FIXTURE = HERE / "test/fixtures/os/inbox-hardening-probe.ts"
@@ -300,6 +300,7 @@ class Harness:
                   "broker_exit": self.broker.returncode if self.broker else None,
                   "events": self.kind(), "rpc_responses": self.rpc_type("response")}
         (self.root / "result.json").write_text(json.dumps(result, indent=2))
+        slim(self.root)
         print("OWNED_CLEANUP", json.dumps({k: result[k] for k in ("host_exit", "broker_exit")}), flush=True)
 
 
