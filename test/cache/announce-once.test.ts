@@ -1,4 +1,4 @@
-// Everything CCT adds to a conversation costs tokens and stays in it (K5). So each text comes once per new state, however often the hooks
+// Everything CCT adds to a conversation costs tokens and stays in it. So each text comes once per new state, however often the hooks
 // run, and in the same bytes for the same state.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -29,7 +29,7 @@ function install(box: Sandbox): void {
 const first = await sandbox(), second = await sandbox();   // two users, folders, brokers and ports
 for (const box of [first, second]) { await box.startBroker(); }
 
-console.log("--- The same for every session of a kind (K1), known (K3), and small (K6)");
+console.log("--- The same for every session of a kind, known, and small");
 for (const [name, { o, wake, limit }] of Object.entries(KINDS)) {
   if (wake) for (const box of [first, second]) install(box);
   else for (const box of [first, second]) writeFileSync(join(box.dir, "install.json"), "{}");
@@ -57,7 +57,7 @@ for (const [name, { o, wake, limit }] of Object.entries(KINDS)) {
   check(`the changelog names a change since ${tag}`, tag === `v${version}` || !changed || /prompt cache/i.test(section), changed);
 }
 
-console.log("--- It stays the same while the session lives (K2)");
+console.log("--- It stays the same while the session lives");
 {
   for (const box of [first]) install(box);
   const a = await claude(first, "life", { env: { CCT_WAIT_TICK: "1" } }), b = await first.agent("other"), { agent } = a, before = bytes(agent);
