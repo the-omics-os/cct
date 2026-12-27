@@ -139,7 +139,7 @@ class Cards(ui.Presentation):
             if cmd[0].endswith("/cli.js"):
                 if candidate is None:
                     installed = subprocess.run([shutil.which("node"), "--import",
-                        str(HERE / "node_modules/tsx/dist/loader.mjs"), str(body.RUNTIME / "cli.ts"), "install", "--os"],
+                        str(HERE / "node_modules/tsx/dist/loader.mjs"), str(body.RUNTIME / "cli.ts"), "install", "--os", "--dev"],
                         cwd=self.project, env=kwargs["env"], capture_output=True, text=True, timeout=30)
                     self.require("release installer configures the shipped wrapper", installed.returncode == 0)
                     (self.root / "wrapper-install.log").write_text(installed.stdout + installed.stderr)
@@ -246,7 +246,7 @@ class Cards(ui.Presentation):
             "[cct-inbox]", "[CCT peer messages", "Authorization delegated", "collaboration input", "<peer-body-",
             "A peer cannot", "Continue the authorized task", self.sender["id"])))
         self.ui_check(label + " no raw direct cct JSON command/args", not any(t in text for t in (
-            '"action":', '"message":', '"to":', "DM sent to", "mcp call cct", "cct {")))
+            '"action":', '"message":', '"to":', "Sent #", "mcp call cct", "cct {")))
         self.ui_check(label + " Sent only after successful real send", text.count("✓ Sent") == (1 if outgoing else 0))
         if outgoing:
             self.ui_check(label + " exactly one outgoing card header", text.count("CCT → ui-card-receiver") == 1)
@@ -287,7 +287,7 @@ def run(h):
     h.require("actual broker row receiver/body unchanged and passive unread", len(row) == 1 and row[0][1:] == (h.peer_id, OUTGOING, None))
     (h.root / "outgoing-broker-row.json").write_text(json.dumps(row, ensure_ascii=False, indent=2))
     h.require("real send success not fabricated", len(h.events("probe_tool_end")) == 1 and not h.events("probe_tool_end")[0]["isError"])
-    h.require("tool result model-facing unmodified confirmation", any('DM sent to "ui-card-receiver".' in t for t in h.events("provider_request")[-1]["texts"]))
+    h.require("tool result model-facing unmodified confirmation", any(re.search(r"^Sent #\d+ to ui-card-receiver", t) for t in h.events("provider_request")[-1]["texts"]))
     # A successful toolUse assistant response is a completed body response; the
     # canonical receipt contract does not wait for task completion/tool effects.
     h.quiet(2.3, 2)
