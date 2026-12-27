@@ -18,7 +18,9 @@ export const OS_WRAPPER = join(PKG_ROOT, "os-mcp-extension.ts");
 function ownExtension(entry: unknown, names: readonly string[]): boolean {
   if (typeof entry !== "string") return false;
   try {
-    return isOwnedFile(resolveOsExtensionPath(entry), names);
+    const path = resolveOsExtensionPath(entry);
+    // A link with another name can still lead to our file.
+    return isOwnedFile(path, names) || isOwnedFile(realpathSync(path), names);
   } catch {
     return false;
   }
