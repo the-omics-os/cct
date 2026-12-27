@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.3.0
+
+Update and rollback: [docs/UPGRADE-0.3.md](docs/UPGRADE-0.3.md). One-time cost: the tool list and instructions
+changed, so expect one full prompt-cache miss at the first request of each resumed session.
+
+### Added
+
+- Idle agents are woken without a cron job. Claude Code in a terminal by a hook that waits beside the session, Codex
+  0.149 or newer by `codex queue`, grok by a monitor. Not woken: Claude Code in editors and the desktop app, older
+  Codex, one-shot runs, closed sessions, and a session after Esc until you write to it.
+- Messages have a number, sender ID, age and "to you", and can be answered with `reply_to`. A pool message has an
+  urgency, `now` or `next`.
+- Pools: context on join, task claims with takeover, remove member, close pool, history with read-by, several invites
+  in one call, a pool name rule.
+- `cct doctor`, `cct restart`, `cct start --local`, `cct lan-start --bind`, `cct wait`, `cct pool show|remove|close`,
+  `cct broadcast --next`, `cct install --dry-run` and `--dev`, `cct config set remote` and `set strict`.
+- A local token and strict mode. A new installation starts strict; an upgraded one does not.
+- A broker log, `broker.log`, without message text or secrets.
+
+### Changed
+
+- Claude Code, Codex and grok have three tools, `cct_check_messages`, `cct_send_message` and `cct`, in place of 17.
+  os keeps two. The tool list of the three is 2,301 bytes of JSON, that of os 2,038.
+- Messages are pushed: a session's server holds a request open at the broker in place of polling every 2 seconds.
+- A message counts as read 5 seconds after it was handed to the agent, and not if the call was cancelled. One that
+  may not have arrived is shown again.
+- A new message refuses at most one tool call.
+- Going offline no longer ends pool memberships or drops mail. A direct message to an offline agent is stored, and
+  its sender is told once.
+- Peers are addressed by exact name or ID; prefixes no longer match.
+- A Claude Code session keeps its ID after `/clear`. A Codex chat is identified by the ID that Codex sends with a
+  tool call; transcripts are no longer read, and a forked chat is its own agent.
+- The programs run as built bundles. Hook commands go through `~/.cct/current`, so they stay the same in later
+  releases.
+- `cct kill` stops only a process that is verified as a CCT broker.
+
+### Removed
+
+- Release votes and the idle throttle, and the messages "joined", "left", "disconnected" and "reconnected".
+- `CCT_IDLE_TIMEOUT_MS` and `CCT_TOOL_SURFACE`.
+
+### Compatibility
+
+The database is migrated once, after a backup, by adding columns and tables only. Sessions of 0.2.x keep working with
+the new broker, and new sessions work with a 0.2.x broker by polling. Nothing is deleted in the first 14 days; after
+that, messages that everybody has read are deleted when 30 days old, and identities unseen for 30 days are removed.
+
 ## 0.2.10
 
 ### Fixed
