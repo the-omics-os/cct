@@ -88,7 +88,7 @@ export interface Runtime {
   onClient?(info: { name: string; version: string }): void;
   /** `_meta` of a tool call. A subagent must not empty the inbox of its main agent. */
   onCall?(meta: Record<string, unknown>, tool: string): "main" | "subagent";
-  /** After each answer of the broker and every 5 s. Must return soon, so a doorbell rings in the background. */
+  /** After each answer of the broker and every 5 s, one call after another. Must return soon, so a doorbell rings in the background. */
   onState?(state: InboxState, link: Link): void | Promise<void>;
   /** The session went on to another chat and the files of this one are gone. */
   left?(chat: string): void;

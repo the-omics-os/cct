@@ -267,7 +267,7 @@ export class Loop {
       this.parked?.abort();
     }
     this.write();
-    void this.tell();
+    void this.queue(() => this.tell());
     void this.identity.follow().catch(() => {}); // The loop meets the same problem and waits for its end.
   }
 

@@ -176,6 +176,24 @@ test("too many waits: polls for 15 s, then waits again", async () => {
   await until("announced", () => self.state[3] === "1");
 });
 
+test("an adapter hears of one state at a time, the newest last", async () => {
+  const heard: number[] = [];
+  let running = 0, most = 0;
+  const { broker, self, loop } = await start(new FakeBroker(), runtime({ async onState({ blockId }) {
+    most = Math.max(most, ++running);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    running--;
+    heard.push(blockId);
+  } }));
+  broker.message(self.id!);
+  loop.look();
+  broker.message(self.id!);
+  loop.look();
+  await until("heard", () => heard.at(-1) === 2);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual([most, heard.at(-1)], [1, 2]);
+});
+
 test("the host starts nothing after a stop, and the peer goes offline", async () => {
   const { broker, self } = await start();
   await self.stop();
