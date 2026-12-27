@@ -88,6 +88,21 @@ console.log("--- Former members");
   check("a new pool of that name shares nothing with it", await page(ops, "team") === "the new team" && (await history(dev, { pool_name: "team" })).code === "not_a_member" && (await page(ops, team)).endsWith(",until here") && (await page(dev, `team~${team}`)).endsWith(",afterwards") && next !== team);
 }
 
+{
+  // A broker is faster than a millisecond, and only the time tells what a former member may read.
+  let right = 0;
+  for (let i = 0; i < 20; i++) {
+    const pool_name = `quick-${i}`;
+    await lead.post("/pool/create", { name: pool_name });
+    await send(lead, `@${pool_name}`, "early");
+    for (const each of [dev, ops, guest]) await each.post("/pool/join", { pool_name });
+    await Promise.all([dev.post("/pool/leave", { pool_name }), ...["ops", "guest"].map((peer) => lead.post("/pool/remove", { pool_name, peer }))]);
+    await send(lead, `@${pool_name}`, "later");
+    for (const each of [dev, ops, guest]) if (await page(each, pool_name) === "early") right++;
+  }
+  check("nor does it see what is sent at once after it is out, however fast that is", right === 60, `${right} of 60`);
+}
+
 console.log("--- Direct messages");
 {
   const none = await history(await broker.session("newcomer"));

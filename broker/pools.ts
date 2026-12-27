@@ -72,15 +72,20 @@ const contextOf = ({ id, name, purpose }: PoolRow, me: string): Context =>
 // --- Memberships; call these inside tx() ---
 
 let lastEnd = 0;
+/** Now, but after the last ending also within the same millisecond. If the clock was set back, the new time is taken. */
+function afterLastEnd(): number {
+  const time = now();
+  return time > lastEnd || time < lastEnd - 1_000 ? time : lastEnd + 1;
+}
+
 /**
  * The time of leaving, of closing a pool or of the end of a peer. It is never the same twice, because a membership that ended at exactly
- * the time of its peer comes back with it. If the clock was set back, the new time is taken: a former member may read up to it.
+ * the time of its peer comes back with it.
  */
-export function endTime(): string {
-  const time = now();
-  lastEnd = time > lastEnd || time < lastEnd - 1_000 ? time : lastEnd + 1;
-  return iso(lastEnd);
-}
+export const endTime = (): string => iso(lastEnd = afterLastEnd());
+
+/** The time of a new message: a former member may read up to the time it left, and nothing that was sent after it. */
+export const messageTime = (): string => iso(afterLastEnd());
 
 /** Makes a peer an active member, also a creator that had left: since then every member manages the pool. False: it is a member already. */
 export function addMember(poolId: string, peerId: string, role: "creator" | "member" = "member"): boolean {
