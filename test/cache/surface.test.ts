@@ -19,8 +19,12 @@ const FIXTURES = join(REPO, "test/fixtures/surface");
 const KINDS: Record<string, { o: AgentOptions; wake?: boolean; limit: number }> = {
   "claude": { o: { runtime: "claude" }, wake: true, limit: 3_200 },
   "claude-without-wake": { o: { runtime: "claude" }, limit: 3_200 },
+  "codex": { o: { runtime: "codex" }, limit: 3_200 },
+  "grok": { o: { runtime: "grok" }, limit: 3_200 },
 };
 const bytes = (a: Agent) => JSON.stringify([a.instructions, a.tools]);
+/** The command of the grok monitor names the folder of the package, or its link in CCT_DIR. */
+const plain = (text: string) => text.replaceAll(REPO, "<dir>");
 
 /** `cct install` has written the wake hook into the user's settings. */
 function install(box: Sandbox): void {
@@ -38,11 +42,11 @@ for (const [name, { o, wake, limit }] of Object.entries(KINDS)) {
   check(`${name}: no ID, name, folder or address in it`, ![one.id, first.root, first.env.CCT_PORT, "another-name"].some((text) => bytes(one).includes(text) || bytes(two).includes(text)));
 
   const golden = join(FIXTURES, `${name}.json`), hooks = HOOKS.filter(({ runtime }) => runtime === one.runtime);
-  const text = `${JSON.stringify({ instructions: one.instructions.split("\n"), tools: one.tools, hooks: hooks.map((row) => ({ ...row, command: hookCommand(row, "<dir>") })) }, null, 2)}\n`;
+  const text = `${JSON.stringify({ instructions: plain(one.instructions).split("\n"), tools: one.tools, hooks: hooks.map((row) => ({ ...row, command: hookCommand(row, "<dir>") })) }, null, 2)}\n`;
   if (process.argv[2] === "--write") { mkdirSync(FIXTURES, { recursive: true }); writeFileSync(golden, text); }
   check(`${name}: as in ${golden.slice(REPO.length + 1)}`, existsSync(golden) && readFileSync(golden, "utf8") === text, "If the change is wanted, write the file again and add a line to CHANGELOG.md: every resumed session misses its prompt cache once.");
 
-  const size = Buffer.byteLength(one.instructions) + Buffer.byteLength(JSON.stringify(one.tools));
+  const size = Buffer.byteLength(plain(one.instructions)) + Buffer.byteLength(JSON.stringify(one.tools));
   check(`${name}: ${size} bytes, at most ${limit}`, size <= limit);
   check(`${name}: instructions under 2,048 characters, the first 512 end after a whole line`, one.instructions.length < 2_048 && one.instructions.lastIndexOf("\n", 512) > 200);
   await one.stop();

@@ -4,7 +4,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { type Claude, claude } from "../harness/claude-hooks.ts";
+import { type Codex, codex } from "../harness/codex-host.ts";
 import { REPO, sleep, until } from "../harness/env.ts";
+import { type Grok, grok } from "../harness/grok-host.ts";
 import { sandbox } from "../harness/sandbox.ts";
 import { surface } from "../harness/surface.ts";
 import { exportRef } from "../harness/versions.ts";
@@ -50,6 +52,39 @@ same("20 checks: the message once, then one line that never changes", texts.size
 await a.agent.host.quit();
 await b.agent.host.quit();
 await box.close();
+
+console.log("--- Codex and grok");
+{
+  const other = await sandbox();
+  await other.startBroker();
+  const from = await other.agent("sender", { tty: false });
+  const c = await codex(other, "codex-chat"), g = await grok(other, "grok-session"), quietly = async () => {};
+  c.onWake = g.onWake = quietly;
+  const work: [string, Codex | Grok, () => Promise<(string | undefined)[]>][] = [
+    ["codex", c, async () => { const { context } = await c.prompt("work"), { refused } = await c.tool("shell"); await c.stop(); return [context, refused]; }],
+    ["grok", g, async () => { await g.prompt("work"); const { context } = await g.tool("bash"), end = await g.stop(); if (end.refused) await g.stop(); return [context, end.refused]; }],
+  ];
+  for (const [name, session, turn] of work) {
+    const said = async (count: number) => { const texts: string[] = []; for (let i = 0; i < count; i++) texts.push(...(await turn()).filter((text) => text !== undefined)); return texts; };
+    const wakes = () => (session === c ? c.doorbells : g.wakes).length;
+    same(`${name}, no mail: 20 turns add nothing`, (await said(20)).join("\n"), "");
+    if (session === g) {
+      g.startMonitor();
+      await until("the session knows its monitor", async () => (await g.agent.tool("cct", { action: "status" })).endsWith("wake: ready"));
+    }
+    await surface.send(from, session.agent.id, "tok-1-end");
+    await until("one wake-up", () => wakes() === 1);
+    await session.settled();
+    same("  one unread message: a wake-up, then 20 more turns add nothing", (await said(20)).join("\n"), "");
+    await sleep(1_500);
+    same("  and none starts again", wakes(), 1);
+    const checks = new Set<string>();
+    for (let i = 0; i < 20; i++) checks.add((await session.agent.tool("cct_check_messages")).replace(/, \d+s ago/, ""));
+    same("  20 checks: the message once, then one line that never changes", checks.size, 2);
+    await session.agent.host.quit();
+  }
+  await other.close();
+}
 
 console.log("--- A session that had a cron job of 0.2.x");
 {
