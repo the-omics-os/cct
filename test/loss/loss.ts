@@ -229,7 +229,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
     ]);
     if (answer?.ok) record.stored = true;
     else if (!answer || /not reachable|fetch failed|ECONN/.test(answer.text)) unknown++;
-    else { refused++; record.to = []; }
+    else { refused++; record.to = []; trail.push(`${from.name} send ${n} refused: ${answer.text}`); }
     return target;
   }
   async function start(real: Real): Promise<void> {
