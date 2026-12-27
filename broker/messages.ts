@@ -155,9 +155,9 @@ function replyTarget({ message_id, from_id, to_id, pool_id }: InboxMessage, me: 
   return { pool: together ? pool : null, peer: peerWithId(other) };
 }
 
-/** The text of a message. The limit is also that of old senders. */
+/** The text of a message, without zero characters: node reads a stored text only up to the first one. The limit is also that of old senders. */
 export function textOf(body: Body): string {
-  const text = optional(body, "body", "string"), bytes = Buffer.byteLength(text ?? "");
+  const text = optional(body, "body", "string")?.replaceAll("\0", ""), bytes = Buffer.byteLength(text ?? "");
   if (!text) throw new Refused("empty", refusals.empty);
   if (bytes > MAX_BODY_BYTES) throw new Refused("too_large", refusals.too_large(bytes));
   return text;

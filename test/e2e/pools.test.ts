@@ -1,10 +1,10 @@
 // Pools with the real broker program: forming a team of eight, six processes that want the same tasks while the broker is killed, and
 // sessions with their own servers whose pool is closed.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { check, finish } from "../harness/check.ts";
-import { until } from "../harness/env.ts";
+import { program, REPO, until } from "../harness/env.ts";
 import { sandbox } from "../harness/sandbox.ts";
 import { surface } from "../harness/surface.ts";
 
@@ -25,10 +25,15 @@ const names = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"], lead = await register(
   check("seven stored notices, and nothing that stops or starts anybody", sql("SELECT id FROM messages").length - before === 7 && waits.every(({ unread, items, notices, pools }) => unread.total === 0 && !items.length && notices === 1 && pools === 1));
 }
 
+for (const command of ["pools", "status"]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...program(REPO, "cli"), command], { env: box.env, encoding: "utf8" });
+  check(`cct ${command} shows it`, status === 0 && /team .*Ship it .*lead.*m1/.test(stdout), stdout + stderr);
+}
+
 console.log("--- Six processes, sixty tasks");
 {
   // Each process asks for every task in an order of its own, and asks again when no answer came.
-  const program = `
+  const code = `
     const [url, token, id, secret, shift] = process.argv.slice(1), answers = {};
     let lost = 0;
     const claim = async (task) => {
@@ -49,7 +54,7 @@ console.log("--- Six processes, sixty tasks");
     process.exit(0);`;
   let answered = 0;
   const running = members.slice(0, 6).map(({ peer_id, peer_secret }, i) => new Promise<{ lost: number; answers: Record<string, { claimed: boolean; owner_id: string }> }>((ok, fail) => {
-    const child = spawn(process.execPath, ["-e", program, box.url, box.token, peer_id, peer_secret, String(i)], { env: box.env, stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, ["-e", code, box.url, box.token, peer_id, peer_secret, String(i)], { env: box.env, stdio: ["ignore", "pipe", "inherit"] });
     box.record(child.pid!);
     let out = "";
     child.stdout.on("data", (data) => { out += data; answered += String(data).split("answer\n").length - 1; });
