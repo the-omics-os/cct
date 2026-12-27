@@ -1,8 +1,7 @@
 // Real isolated broker + real MCP servers (os and claude runtimes). Proves the server's
 // flag writer and the footer reader agree on actual broker output: a real pool named DM,
 // pool names with delimiters, and no stale pool summary after cct_check_messages.
-// The claude run covers non-os polling, which is paused during a pending ack and so
-// keeps a bad summary until the next read. Private HOME/CCT_DIR/port; never a live broker.
+// The claude run covers a server that writes the flag only when it changes. Private HOME/CCT_DIR/port; never a live broker.
 // Run: node test/run.mjs test/e2e/os-footer-broker.test.ts
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -31,7 +30,7 @@ async function scenario(runtime: Runtime): Promise<void> {
   mkdirSync(resolve(dir, "flags"), { recursive: true, mode: 0o700 });
   const session = `footer-e2e-${runtime}-${process.pid}`;
   if (runtime === "os") {
-    // The MCP child resolves the marker at the `os` host ancestor, using the same walk as server.ts.
+    // The MCP child resolves the marker at the `os` host ancestor, using the same walk as the server.
     let hostPid = process.pid;
     for (let pid = process.pid, depth = 0; pid > 1 && depth < 8; depth++) {
       const name = spawnSync("ps", ["-o", "comm=", "-p", String(pid)]).stdout.toString().trim();
@@ -46,7 +45,7 @@ async function scenario(runtime: Runtime): Promise<void> {
   const broker = `http://127.0.0.1:${port}`;
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: home, CCT_DIR: dir, CCT_PORT: String(port), CCT_BROKER: broker,
     CCT_HOST: "127.0.0.1", CCT_RUNTIME: runtime, PI_OFFLINE: "1", AWS_EC2_METADATA_DISABLED: "true" };
-  if (runtime === "os") Object.assign(env, { CCT_OS_INBOX_BODY: "1", CCT_TOOL_SURFACE: "compact" });
+  if (runtime === "os") env.CCT_OS_INBOX_BODY = "1";
   // These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
   writeFileSync(resolve(dir, "config.json"), '{"strict": false}');
   const daemon = spawn(process.execPath, ["--import", "tsx", resolve("broker.ts")], { env, stdio: "ignore" });
