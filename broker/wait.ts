@@ -5,12 +5,12 @@ import { blocks } from "../shared/message-rules.ts";
 import type { WaitResponse } from "../shared/types.ts";
 import { Refused, afterCommit, crashPoint, get } from "./db.ts";
 import { type Body, type Call, messageIds, optional, required } from "./http.ts";
-import { countUnread, unread } from "./messages.ts";
+import { MAX_EXCLUDED, countUnread, unread } from "./messages.ts";
 import { auth, comeBack } from "./peers.ts";
 import { openPools } from "./pools.ts";
 import { endWait } from "./presence.ts";
 
-const MAX_ITEMS = 100, MAX_EXCLUDED = 500;
+const MAX_ITEMS = 100;
 
 /**
  * Names the state of a peer. IDs only grow and recipients are written only together with their message, so for the same highest

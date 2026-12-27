@@ -10,11 +10,13 @@ import { PKG_ROOT } from "../shared/paths.ts";
 import type { HealthResponse, StatusResponse } from "../shared/types.ts";
 import { PROTOCOL, VERSION } from "../shared/version.ts";
 import { db, iso, meta, openDb, setClock, setMeta } from "./db.ts";
-import { housekeep } from "./housekeeping.ts";
+import { clean, housekeep } from "./housekeeping.ts";
 import { type Routes, authMode, demandedToken, isLoopback, listen, loadLocalToken, serve, setAccess, writePrivate } from "./http.ts";
+import { withLegacy } from "./legacy.ts";
 import { lastError, log, logError } from "./log.ts";
+import { inbox, messageLog, read, send } from "./messages.ts";
 import { type PeerRow, findPeer, heartbeat, listPeers, register, rekey, setSummary, unregister } from "./peers.ts";
-import { poolsInUse, restoreAllMemberships } from "./pools.ts";
+import { poolCreate, poolInvite, poolJoin, poolLeave, poolMetadata, poolsInUse, restoreAllMemberships } from "./pools.ts";
 import { connections, onlineIds, startPresence, waker } from "./presence.ts";
 import { BACKUP_DIR, databaseBytes, migrate, schemaVersion } from "./schema.ts";
 import { listServices, registerService, serviceHeartbeat } from "./services.ts";
@@ -22,7 +24,7 @@ import { openWaits, wait } from "./wait.ts";
 
 let startedAt = "";
 
-export const routes: Routes = {
+export const routes: Routes = withLegacy({
   "GET /health": { access: "public", run: health },
   "GET /status": { access: "token", run: status },
 
@@ -34,6 +36,16 @@ export const routes: Routes = {
   "POST /peer/list": { access: "token", run: listPeers },
 
   "POST /message/wait": { access: "token", run: wait },
+  "POST /message/inbox": { access: "token", run: inbox },
+  "POST /message/read": { access: "open", run: read },
+  "POST /message/send": { access: "token", run: send },
+  "POST /message/history": { access: "token", run: messageLog },
+
+  "POST /pool/create": { access: "open", run: poolCreate },
+  "POST /pool/join": { access: "open", run: poolJoin },
+  "POST /pool/invite": { access: "open", run: poolInvite },
+  "POST /pool/leave": { access: "open", run: poolLeave },
+  "POST /pool/update-metadata": { access: "open", run: poolMetadata },
 
   "GET /services": { access: "open", run: listServices },
   "POST /service/register": { access: "open", anyType: true, run: registerService },
@@ -45,7 +57,7 @@ export const routes: Routes = {
   "POST /pool/set-busy": "gone",
   "POST /pool/set-ready": "gone",
   "POST /pool/busy-peers": "gone",
-};
+});
 
 function health(): HealthResponse {
   return {
@@ -119,6 +131,8 @@ export interface Broker {
   port: number;
   /** What the timer does every 30 s. */
   housekeep(): void;
+  /** Deletes what is old enough; the timer calls it now and then. */
+  clean(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -172,7 +186,7 @@ export async function startBroker(
   serve(routes);
   log("info", "start", { version: VERSION, pid: process.pid, host, port, auth: authMode() });
   console.log(`CCT broker listening on ${host}:${port}`);
-  return { port, housekeep, close };
+  return { port, housekeep, clean, close };
 }
 
 /** The program: address from the environment, then config.json. */
