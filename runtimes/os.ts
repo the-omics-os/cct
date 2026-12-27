@@ -127,7 +127,8 @@ class Feed {
     }
     const { state, link, peer } = now, { unread, notices, items } = state, localBroker = !link.client.remote, handed = new Set(link.handed);
     if (this.bodies) {
-      const messages = this.messages.filter(({ message_id }) => !handed.has(message_id));
+      // Dropped for good: a check that is cancelled changes `handed`, and everything is fetched again.
+      const messages = this.messages = this.messages.filter(({ message_id }) => !handed.has(message_id));
       const inPool = (list: readonly { pool_id: string | null }[], id: string) => list.filter(({ pool_id }) => pool_id === id).length;
       const direct = unread.by_pool.find(({ pool_id }) => pool_id === null)?.count ?? 0;
       const held = unread.by_pool.reduce((sum, { pool_id, count }) =>
@@ -162,8 +163,9 @@ class Feed {
       for (const { pool_id, last_id, count } of set_aside) this.aside.set(pool_id, { last: last_id, count: count + (this.aside.get(pool_id)?.count ?? 0) });
       found.push(...messages);
       exclude.push(...messages.map(({ message_id }) => message_id));
-      // Only direct messages are worth another page: pool messages come in their turn.
-      waiting = found.filter(isAutomaticDm).length < Math.min(direct, OS_INBOX_MAX_ROWS) && exclude.length < MAX_EXCLUDED ? answer.data.waiting : 0;
+      // Worth another page: direct messages, which go first, and one that may start a run. The others come in their turn.
+      const enough = found.filter(isAutomaticDm).length >= Math.min(direct, OS_INBOX_MAX_ROWS) && (found.at(-1)?.message_id ?? 0) >= state.wakeId;
+      waiting = enough || exclude.length >= MAX_EXCLUDED ? 0 : answer.data.waiting;
     }
     this.messages = found;
     for (const id of this.offered) if (!found.some(({ message_id }) => message_id === id)) this.offered.delete(id);

@@ -37,8 +37,8 @@ type Api = {
 };
 /** `messages` holds those of pools too, in the order of their IDs. `onlyByCheck` counts what never comes through this feed. */
 type Feed = { version: 1; peerId: string; sessionId: string; producer: string; timestamp: number;
-  localBroker: boolean; messages: InboxMessage[]; blocked?: string; onlyByCheck: number };
-/** As the server writes it. Servers before 0.3.0 leave the last three fields out. */
+  localBroker: boolean; messages: InboxMessage[]; blocked?: string; onlyByCheck: number; startsLater?: boolean };
+/** As the server writes it. Servers before 0.3.0 leave the last three fields and `startsLater` out. */
 type RawFeed = Omit<Feed, "onlyByCheck"> & { remainingDm: number; poolCount: number; poolMessages?: InboxMessage[]; notices?: number; held?: number };
 const CONSUMED = "cct-inbox-consumed-v1";
 const INBOX_HEADER = "[CCT peer messages — automatically delivered]\n";
@@ -55,8 +55,8 @@ const validMessage = (m: InboxMessage) => id(m.message_id) && typeof m.body === 
   typeof m.created_at === "string" && m.msg_type === "chat";
 const validPoolMessage = (m: InboxMessage) => validMessage(m) && token(m.pool_id) &&
   typeof m.to_you === "boolean" && (m.reply_to === null || id(m.reply_to));
-/** May this message start or extend a run? Every other one waits for a run that goes on anyway. */
-const starts = (m: InboxMessage) => wakes(m, "os");
+/** May these messages start or extend a run? If not, they wait for one that goes on anyway. */
+const starts = (f: Feed, messages: InboxMessage[]) => !!f.startsLater || messages.some(m => wakes(m, "os"));
 
 function framed(m: InboxMessage, nonce: string): string {
   return `${m.pool_id === null ? "" : `${osPoolLine(m)}\n`}Sender ${JSON.stringify(m.from_name ?? m.from_id)} (${JSON.stringify(m.from_id)}), message ${m.message_id}, time ${JSON.stringify(m.created_at)}\n` +
@@ -166,7 +166,7 @@ export default function inboxExtension(pi: Api): void {
           (f.blocked !== undefined && typeof f.blocked !== "string") ||
           !Array.isArray(f.messages) || f.messages.some(m => !validMessage(m) || m.pool_id !== null || m.pool_name !== null) ||
           (f.poolMessages !== undefined && (!Array.isArray(f.poolMessages) || !f.poolMessages.every(validPoolMessage) ||
-            !count(f.notices) || !count(f.held)))) throw new Error("invalid/stale inbox");
+            !count(f.notices) || !count(f.held) || typeof f.startsLater !== "boolean"))) throw new Error("invalid/stale inbox");
       const messages = [...f.messages, ...f.poolMessages ?? []].sort((a, b) => a.message_id - b.message_id);
       if (messages.length > 20 || new Set(messages.map(m => m.message_id)).size !== messages.length) throw new Error("invalid inbox");
       notices = f.notices ?? 0;
@@ -265,7 +265,7 @@ export default function inboxExtension(pi: Api): void {
       status(ctx, f.blocked ?? (f.messages.length ? "response received; awaiting broker acknowledgment" : f.onlyByCheck ? `${f.onlyByCheck} pool message(s); awaiting human work` : ""), f.blocked ? "manual check" : ""); return;
     }
     if (running || !ctx.isIdle()) { status(ctx, `${messages.length} message(s) pending at next safe boundary`); return; }
-    if (!messages.some(starts)) { status(ctx, `${messages.length} message(s) for the next turn`); return; }
+    if (!starts(f, messages)) { status(ctx, `${messages.length} message(s) for the next turn`); return; }
     if (dispatched) {
       // Idle and no preflight/operation: a fire-and-forget call never started or
       // failed before agent_start. A dispatch timeout NEVER clears preflight.
@@ -310,14 +310,15 @@ export default function inboxExtension(pi: Api): void {
     receipt(f, ctx);
     if (replacing || waitingUI) return;
     const messages = unstaged(f, ctx, pending(f).filter(m => !attempted.has(`${f.peerId}:${m.message_id}`)));
-    if (!messages.length || event.type === "agent_before_settle" && !messages.some(starts)) return;
+    if (!messages.length || event.type === "agent_before_settle" && !starts(f, messages)) return;
     // Extending a completed human task is autonomous too, so the operator switches
     // apply; an already-continuing human tool boundary always receives the body.
     if ((!humanRun || event.type === "agent_before_settle") && !automaticAllowed(f, ctx)) return;
     // The turn_end path only adds during natural tool continuation. Otherwise
     // agent_before_settle owns the final continuation, avoiding double offers.
     status(ctx, `${messages.length} message(s) appended at safe boundary`);
-    return { entries: [...event.entries, draft(f, messages)], continue: true };
+    // Tools can end a run too, so only a message that may extend it asks for another request.
+    return { entries: [...event.entries, draft(f, messages)], continue: !!event.continue || starts(f, messages) };
   }
   function reset(): void {
     epoch++; if (timer) clearInterval(timer); timer = undefined;

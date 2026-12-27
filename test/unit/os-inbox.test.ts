@@ -38,6 +38,14 @@ test("20 messages of both kinds together, the oldest first, direct ones before t
   const direct = build([...Array.from({ length: 25 }, (_, i) => dm(i + 10)), inPool(1)]);
   assert.deepEqual([direct.messages.length, direct.remainingDm, direct.poolMessages.length], [20, 5, 0]);
 });
+test("the feed says if a message that may start a run stands behind those that fit in", () => {
+  const next = Array.from({ length: 20 }, (_, i) => inPool(i + 1, undefined, { urgency: "next" }));
+  assert.equal(build(next).startsLater, false);
+  assert.equal(build([...next, inPool(21, undefined, { urgency: "next" }), inPool(22, undefined, { urgency: null })]).startsLater, false);
+  assert.equal(build([...next, inPool(21)]).startsLater, true);
+  assert.equal(build([...next.slice(1), inPool(21)]).startsLater, false, "it is in the feed itself");
+  assert.equal(build([dm(1, "x".repeat(60_000), { urgency: "next" }), dm(2, "x".repeat(20_000))]).startsLater, true, "also behind few large ones");
+});
 test("a body that never fits is named for a direct message, counted as held for a pool, and hides nothing behind it", () => {
   const large = "x".repeat(OS_INBOX_BODY_BYTES);
   const feed = build([dm(1, large), dm(2), inPool(3, large), inPool(4)], { held: 5 });

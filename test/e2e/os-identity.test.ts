@@ -42,7 +42,10 @@ await bare.startHost();
 rmSync(marker(bare));
 await bare.start();   // Answers after 10 s: until then the extension could still tell the session.
 check("without the extension the session still gets an identity", /^[0-9a-f]{8}$/.test(bare.id) && ![id, other].includes(bare.id));
+const lone = bare.id;
 writeFileSync(marker(bare), "session-3");
-check("it keeps that when the extension comes later", await bare.identify() === bare.id && await bare.identify() === bare.id);
+const third = await bare.identify();
+check("when the extension comes later, the session gets the identity of its ID", ![id, other, lone].includes(third) && readFileSync(join(box.dir, "pidmaps/os_session-3"), "utf8").startsWith(`${third}|`), `${lone} ${third}`);
+await until("the first identity has left", async () => !(await peers()).some((peer) => peer.id === lone));
 await box.close();
 finish();

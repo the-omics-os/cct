@@ -316,10 +316,29 @@ try {
       f.offer([]); f.begin(true); f.offer([message]);
       assert.equal(f.event("agent_before_settle", { outcome: "completed", entries: [] }), undefined);
       const result = f.end("completed", "toolUse");
-      assert.equal(result.continue, true); assert.deepEqual(result.entries.at(-1).details.ids, [1]);
+      assert.equal(result.continue, false, "the tools may have ended the run"); assert.deepEqual(result.entries.at(-1).details.ids, [1]);
       f.event("turn_start"); f.context(result.entries.at(-1)); f.end(); f.receipt([1]);
     });
   }
+  test("a message with `next` leaves the decision of another extension to go on", f => {
+    f.offer([]); f.begin(true); f.offer([inPool(1, "next")]);
+    assert.equal(f.event("turn_end", { outcome: "completed", message: { role: "assistant", stopReason: "toolUse" }, entries: [], continue: true }).continue, true);
+  });
+  test("messages with `next` start and extend a run if one behind them in the queue may do so", f => {
+    const next = [inPool(1, "next"), inPool(2, "next")];
+    f.offer(next, { startsLater: true }); f.tick(); assert.deepEqual(f.sends[0].message.details.ids, [1, 2]);
+    f.begin(); f.context(f.sends[0].message); f.end(); f.receipt([1, 2]);
+    f.tick(); assert.equal(f.event("agent_before_settle", { outcome: "completed", entries: [] }), undefined, "the feed still has only what was answered");
+    f.offer([inPool(3, "next")], { startsLater: true });
+    assert.deepEqual(f.event("agent_before_settle", { outcome: "completed", entries: [] }).entries.at(-1).details.ids, [3]);
+    f.settle(); assert.equal(f.sends.length, 1);
+  });
+  test("Esc and the opt-out also hold for messages behind those of the feed", f => {
+    f.event("turn_end", { outcome: "aborted", message: {}, entries: [] });
+    f.offer([inPool(1, "next")], { startsLater: true }); f.tick(); assert.equal(f.sends.length, 0);
+    process.env.CCT_OS_AUTO_WAKE = "0"; f.resume(); f.tick(); assert.equal(f.sends.length, 0);
+    delete process.env.CCT_OS_AUTO_WAKE; f.tick(); assert.equal(f.sends.length, 1);
+  });
   test("a run that starts anyway takes everything that is unread, in the order of the IDs", f => {
     f.offer([inPool(1, "next"), dm(2), inPool(3, null), inPool(4, "now")]); f.tick();
     assert.deepEqual(f.sends[0].message.details.ids, [1, 2, 3, 4]);
@@ -365,12 +384,12 @@ try {
   for (const [name, patch] of [
     ["a direct message among those of pools", { poolMessages: [dm(1)] }], ["one ID in both fields", { messages: [dm(1)], poolMessages: [inPool(1, "now")] }],
     ["a notice", { poolMessages: [inPool(1, "now", { from_id: "system" })] }], ["more than 20 together", { messages: Array.from({ length: 11 }, (_, i) => dm(i + 1)), poolMessages: Array.from({ length: 10 }, (_, i) => inPool(i + 20, "now")) }],
-    ["no number of notices", { notices: undefined }],
+    ["no number of notices", { notices: undefined }], ["no word about later messages", { startsLater: undefined }],
   ] as [string, Partial<OsInboxSnapshot>][]) test(`a feed with ${name} fails closed`, f => {
     f.offer([dm(7)], patch); f.tick(); assert.equal(f.sends.length, 0); f.noReceipt();
   });
   test("feed of a server before 0.3.0: pool messages stay quiet and their notice coalesces by generation", f => {
-    f.offer([], { poolCount: 1, poolMessages: undefined, notices: undefined, held: undefined });
+    f.offer([], { poolCount: 1, poolMessages: undefined, notices: undefined, held: undefined, startsLater: undefined });
     for (let i = 0; i < 10; i++) f.tick(1_000);
     assert.equal(f.sends.length, 0); f.noReceipt();
     writeFileSync(join(f.flags, `${f.peer}.os-notify`), JSON.stringify({ readGeneration: 0 }));

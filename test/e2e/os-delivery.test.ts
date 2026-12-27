@@ -89,6 +89,23 @@ const last = (a: Os) => a.requests.at(-1)!;
   await box.close();
 }
 {
+  const box = await sandbox();
+  await box.startBroker();
+  const sender = await box.agent("sender"), a = await os(box, "session-1");
+  await surface.create(sender, "billing");
+  await surface.join(a.agent, "billing");
+  for (let i = 0; i < 25; i++) await send(sender, "@billing", { urgency: "next" });
+  await until("the footer counts them", () => a.footer.includes("@billing(25)"));
+  await sleep(1_500);
+  check("many messages with `next` start nothing", a.requests.length === 0);
+  const sent = await send(sender, `@billing/${a.agent.id}`);
+  await until("the message", () => !!a.requests.length && tokens(last(a).text).includes(sent), 15_000).catch(() => {});
+  const all = a.requests.length ? tokens(last(a).text) : [];
+  check("a message that starts a run is not lost behind more of them than one feed holds", all.length === 26 && new Set(all).size === 26 && all.at(-1) === sent, `${a.footer}: ${all}`);
+  check("again every request only appends", onlyAppends(a));
+  await box.close();
+}
+{
   const box = await sandbox(), old = exportRef("v0.2.10");
   await box.startBroker();
   const sender = await box.agent("sender"), a = await os(box, "session-1", { extension: join(old, "os-extension.ts") });

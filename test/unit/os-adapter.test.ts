@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writ
 import { join } from "node:path";
 import type { InboxState, Link, Runtime } from "../../runtimes/types.ts";
 import type { InboxMessage } from "../../shared/types.ts";
+import { wakes } from "../../shared/message-rules.ts";
 import { DEAD, settle, until } from "./session-helpers.ts";
 process.env.CCT_OS_INBOX_BODY = "1";
 const { os } = await import("../../runtimes/os.ts");
@@ -60,7 +61,7 @@ class Session {
     const pools = new Map<string | null, number>();
     for (const { pool_id } of chat) pools.set(pool_id, (pools.get(pool_id) ?? 0) + 1);
     return { items: chat.slice(-100), unread: { total: chat.length, by_pool: [...pools].map(([pool_id, count]) => ({ pool_id, pool_name: pool_id && "billing", count })) },
-      notices: open.length - chat.length, pools: 1, blockId: 0, wakeId: 0 };
+      notices: open.length - chat.length, pools: 1, blockId: 0, wakeId: chat.filter((each) => wakes(each, "os")).at(-1)?.message_id ?? 0 };
   }
   /** What the loop does after an answer of the broker and every 5 s. */
   tell(): void { assert.equal(this.runtime.onState!(this.state(), this.link), undefined, "onState holds up checks, so it must not wait"); }
@@ -186,6 +187,27 @@ test("notices and pool messages cannot hide a direct message that came later", a
   assert.deepEqual(s.feed.messages.map(({ message_id }: InboxMessage) => message_id), [900]);
   assert.equal(s.feed.poolMessages.length, 19);
   assert.ok(s.calls.length <= 3);
+});
+test("a message that may start a run is found behind any number of others", async () => {
+  const s = new Session(), next = Array.from({ length: 150 }, (_, i) => inPool(i + 1, { urgency: "next" }));
+  s.unread = next;
+  await s.told();
+  assert.deepEqual([s.calls.length, s.feed.poolMessages.length, s.feed.startsLater], [1, 20, false]);
+  s.unread = [...next, inPool(151)];
+  await s.told();
+  assert.deepEqual([s.calls.length, s.feed.poolMessages.at(-1).message_id, s.feed.startsLater], [3, 20, true], "the order stays");
+});
+test("what a check has handed over does not come back when it is confirmed, also if no call was answered since", async () => {
+  const s = new Session();
+  s.unread = [message(1), message(2)];
+  await s.told();
+  s.fault = () => { throw new BrokerUnreachable("no broker"); };
+  s.handed = [1];
+  await s.told();
+  s.handed = [];   // confirmed
+  s.unread = [message(2)];
+  s.tell();
+  assert.deepEqual(s.ids, [[2], []]);
 });
 test("old broadcasts that the broker set aside wait for a check and are counted until then", async () => {
   const s = new Session(), old = Array.from({ length: 60 }, (_, i) => inPool(i + 1));

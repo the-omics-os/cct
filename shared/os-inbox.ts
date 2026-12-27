@@ -1,4 +1,4 @@
-import { blocks } from "./message-rules.ts";
+import { blocks, wakes } from "./message-rules.ts";
 import type { InboxMessage } from "./types.ts";
 
 // Private, derived file channel. SQLite remains authoritative; publication is
@@ -32,6 +32,8 @@ export interface OsInboxSnapshot extends OsInboxBinding {
   /** What only a check shows: notices, and pool messages that never come through this feed. */
   notices: number;
   held: number;
+  /** A message that may start a run did not fit in. Those before it have to go first, although they may start none themselves. */
+  startsLater: boolean;
 }
 export interface OsInboxReceipt extends OsInboxBinding {
   version: 1;
@@ -62,7 +64,7 @@ export function buildOsInboxSnapshot(
   const eligible = [...sorted.filter(isAutomaticDm), ...sorted.filter((m) => m.pool_id !== null)];
   const snapshot: OsInboxSnapshot = {
     version: 1, ...binding, timestamp: Date.now(), localBroker, messages: [],
-    remainingDm: 0, poolCount: unread.pool + unread.notices, poolMessages: [], notices: unread.notices, held,
+    remainingDm: 0, poolCount: unread.pool + unread.notices, poolMessages: [], notices: unread.notices, held, startsLater: false,
   };
   const oversized: number[] = [];
   let oversizedCount = 0;
@@ -83,7 +85,10 @@ export function buildOsInboxSnapshot(
       continue;
     }
     if (snapshot.messages.length + snapshot.poolMessages.length >= OS_INBOX_MAX_ROWS || bytes + bodyBytes > OS_INBOX_BODY_BYTES ||
-        baseBytes + rowBytes + serializedBytes > OS_INBOX_MAX_BYTES) continue;
+        baseBytes + rowBytes + serializedBytes > OS_INBOX_MAX_BYTES) {
+      snapshot.startsLater ||= wakes(m, "os");
+      continue;
+    }
     if (!offered.has(m.message_id) && offered.size + newOffers >= OS_INBOX_MAX_OFFERED) {
       backpressure = true;
       continue;
