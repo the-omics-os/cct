@@ -1,25 +1,37 @@
 // Messages and who has to read them. Only this file writes recipients and read marks.
 import { MAX_REQUEST_BYTES } from "../shared/constants.ts";
 import { MAX_BODY_BYTES, PAGE_BYTES, PAGE_ROWS, blocks, setAside, takePage, urgencyFor } from "../shared/message-rules.ts";
-import { refusals } from "../shared/message-text.ts";
-import type { InboxMessage, InboxResponse, MessageReadRequest, PeerRef, SendResponse, Urgency, WaitItem } from "../shared/types.ts";
+import { type notices, refusals } from "../shared/message-text.ts";
+import type {
+  InboxMessage, InboxResponse, MessageHistory, MessageReadRequest, PeerRef, PoolHistory, SendResponse, Urgency, WaitItem,
+} from "../shared/types.ts";
 import { type Target, peerWithId, targetOf } from "./address.ts";
 import { Refused, all, crashPoint, get, iso, run, touch, tx } from "./db.ts";
 import { type Body, type Call, messageIds, optional, required } from "./http.ts";
 import { CLI, type PeerRow, auth, authOrCli, peerRef } from "./peers.ts";
-import { findPool, isMember, membersOf } from "./pools.ts";
-import { isOnline, stateOf } from "./presence.ts";
+import { findPool, isMember, membersOf, messageTime } from "./pools.ts";
+import { isOnline } from "./presence.ts";
 
 /** Most IDs that a client may leave out, or mark as read in one call. */
 export const MAX_EXCLUDED = 500;
 const MAX_READ = 1_000;
+/** Messages in one answer of the history, and in the context of a pool. */
+const HISTORY_ROWS = 20, RECENT_ROWS = 10;
 
 /**
- * SQL condition for a message `m`: it went to a whole pool. A pool message without a sender name and with exactly one recipient
- * came from a broker of 0.2.x and may have been meant for that one alone, so it does not count.
+ * SQL condition for a message `m`: it went to a whole pool. A pool message without a sender name came from a broker of 0.2.x and may
+ * have been meant for one member alone. So it needs two recipients to count; that one member can have been deleted since.
  */
-export const IS_BROADCAST = `(m.pool_id IS NOT NULL AND m.msg_type = 'chat' AND m.to_id IS NULL
-  AND (m.from_name IS NOT NULL OR (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id = m.id) <> 1))`;
+const IS_BROADCAST = `(m.pool_id IS NOT NULL AND m.msg_type = 'chat' AND m.to_id IS NULL
+  AND (m.from_name IS NOT NULL OR (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id = m.id) > 1))`;
+
+/**
+ * SQL condition: :me sent or got the message `m`, or it went to the whole of a pool in which :me is. The command line sees every message.
+ * With :former it is enough that :me was in the pool at that time or later.
+ */
+const READABLE = `(:me IN ('cli', m.from_id) OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.peer_id = :me)
+  OR ${IS_BROADCAST} AND EXISTS (SELECT 1 FROM pool_members x WHERE x.pool_id = m.pool_id AND x.peer_id = :me
+    AND (x.status = 'active' OR :former AND m.created_at <= x.left_at)))`;
 
 export interface NewMessage {
   pool_id: string | null;
@@ -37,7 +49,7 @@ export interface NewMessage {
 
 /** Stores a message for its recipients and answers their waits after the commit. Call it inside tx(). */
 export function insertMessage(message: NewMessage, recipientIds: readonly string[]): { message_id: number; seq: number } {
-  const time = iso();
+  const time = messageTime();
   const row = get<{ message_id: number; seq: number }>(
     `INSERT INTO messages (pool_id, from_id, from_name, body, msg_type, to_id, reply_to, urgency, client_key, created_at, seq)
      VALUES (:pool_id, :from_id, :from_name, :body, :msg_type, :to_id, :reply_to, :urgency, :client_key, :time,
@@ -50,6 +62,11 @@ export function insertMessage(message: NewMessage, recipientIds: readonly string
     touch(id);
   }
   return row;
+}
+
+/** Tells one peer something as the broker. A notice stops no tool call and starts nobody. Call it inside tx(). */
+export function notify(peerId: string, kind: keyof typeof notices, body: string, poolId: string | null = null): void {
+  insertMessage({ pool_id: poolId, from_id: "system", from_name: null, body, msg_type: kind, to_id: peerId }, [peerId]);
 }
 
 /** Marks messages of a peer as read, and its broadcasts of the pools in `aside` up to an ID. Call it inside tx(). Returns their number. */
@@ -108,23 +125,24 @@ export function countUnread(messages: readonly Unread[], counts: (message: Unrea
  * Messages in the form that agents read. `rest` is what follows the tables: `m` is the message, `me` the reader. A direct message from
  * before 0.3.0 names its recipient only in message_recipients, and its sender only by the name that this one has today.
  */
-export function listMessages(me: string, rest: string, ...params: (string | number)[]): InboxMessage[] {
+function listMessages(me: string, rest: string, params: Record<string, string | number>): InboxMessage[] {
   return all<Omit<InboxMessage, "to_you">>(
     `SELECT m.id AS message_id, m.pool_id, p.name AS pool_name, m.from_id, COALESCE(m.from_name, s.name) AS from_name, s.cwd AS from_cwd,
        s.git_branch AS from_branch, m.body, m.created_at, m.msg_type, m.reply_to, m.urgency,
        CASE WHEN m.pool_id IS NULL AND m.to_id IS NULL THEN (SELECT peer_id FROM message_recipients r WHERE r.message_id = m.id) ELSE m.to_id END AS to_id
-     FROM messages m LEFT JOIN pools p ON p.id = m.pool_id LEFT JOIN peers s ON s.id = m.from_id ${rest}`, ...params)
+     FROM messages m LEFT JOIN pools p ON p.id = m.pool_id LEFT JOIN peers s ON s.id = m.from_id ${rest}`, params)
     .map((message) => ({ ...message, to_you: message.to_id === me }));
 }
 
+/** The last messages for which `where` is true, oldest first. */
+const lastMessages = (me: string, where: string, params: Record<string, string | number>, limit: number): InboxMessage[] =>
+  listMessages(me, `WHERE ${where} ORDER BY m.id DESC LIMIT :limit`, { ...params, limit }).reverse();
+
 // --- Send ---
 
-/** A message that a peer sent or got, or that went to all of a pool in which it is. The command line sees every message. */
-export function readable(messageId: number, me: string): InboxMessage {
-  const [message] = listMessages(me, `WHERE m.id = ? AND (? IN ('cli', m.from_id)
-    OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.peer_id = ?)
-    OR ${IS_BROADCAST} AND EXISTS (SELECT 1 FROM pool_members x WHERE x.pool_id = m.pool_id AND x.peer_id = ? AND x.status = 'active'))`, messageId, me, me, me);
-  if (!message) throw new Refused("bad_reply_to", refusals.bad_reply_to(messageId));
+function readable(id: number, me: string, former: boolean): InboxMessage {
+  const [message] = listMessages(me, `WHERE m.id = :id AND ${READABLE}`, { id, me, former: Number(former) });
+  if (!message) throw new Refused("bad_reply_to", refusals.bad_reply_to(id));
   return message;
 }
 
@@ -137,9 +155,9 @@ function replyTarget({ message_id, from_id, to_id, pool_id }: InboxMessage, me: 
   return { pool: together ? pool : null, peer: peerWithId(other) };
 }
 
-/** The text of a message. The limit is also that of old senders. */
+/** The text of a message, without zero characters: node reads a stored text only up to the first one. The limit is also that of old senders. */
 export function textOf(body: Body): string {
-  const text = optional(body, "body", "string"), bytes = Buffer.byteLength(text ?? "");
+  const text = optional(body, "body", "string")?.replaceAll("\0", ""), bytes = Buffer.byteLength(text ?? "");
   if (!text) throw new Refused("empty", refusals.empty);
   if (bytes > MAX_BODY_BYTES) throw new Refused("too_large", refusals.too_large(bytes));
   return text;
@@ -149,7 +167,7 @@ export function textOf(body: Body): string {
 export function deliver(
   from: PeerRow | typeof CLI, { pool, peer }: Target, message: Pick<NewMessage, "body" | "msg_type" | "reply_to" | "urgency" | "client_key">,
 ): { message_id: number; seq: number; recipients: PeerRef[] } {
-  const recipients = peer ? [peer] : membersOf(pool!.id).filter((member) => member.id !== from.id && stateOf(member) !== "gone");
+  const recipients = peer ? [peer] : membersOf(pool!.id).filter(({ id }) => id !== from.id);
   const stored = insertMessage({ ...message, pool_id: pool?.id ?? null, from_id: from.id, from_name: from.name, to_id: peer?.id ?? null }, recipients.map(({ id }) => id));
   return { ...stored, recipients: recipients.map(peerRef) };
 }
@@ -169,7 +187,7 @@ export function send(body: Body, call: Call): SendResponse {
       return { message_id: earlier.id, pool: pool ? { id: pool.id, name: pool.name } : null, urgency: earlier.urgency, recipients: recipients.map(peerRef), duplicate: true };
     }
     if (!to && reply_to === undefined) throw new Refused("bad_request", refusals.bad_request);
-    const original = reply_to === undefined ? undefined : readable(reply_to, me.id);
+    const original = reply_to === undefined ? undefined : readable(reply_to, me.id, false);
     const target = original && !to ? replyTarget(original, me.id) : targetOf(to, me.id), { pool, peer } = target;
     if (peer?.id === me.id) throw new Refused("to_self", refusals.to_self);
     const urgency = urgencyFor(given, !peer, me.id);
@@ -189,7 +207,7 @@ const between = (value: number, least: number, most: number) => Math.min(Math.ma
 export function inbox(body: Body): InboxResponse {
   const me = auth(body), limit = between(optional(body, "limit", "integer") ?? PAGE_ROWS, 1, 200), bytes = optional(body, "max_bytes", "integer") ?? PAGE_BYTES;
   const { rest, set_aside } = setAside(unread(me.id, messageIds(body, "exclude_ids", MAX_EXCLUDED)));
-  const { page } = takePage(rest.slice(0, limit).flatMap(({ message_id }) => listMessages(me.id, "WHERE m.id = ?", message_id)), limit, bytes);
+  const { page } = takePage(rest.slice(0, limit).flatMap(({ message_id }) => listMessages(me.id, "WHERE m.id = :id", { id: message_id })), limit, bytes);
   return { messages: page, waiting: rest.length - page.length, set_aside };
 }
 
@@ -212,5 +230,38 @@ export function messageLog(body: Body): InboxMessage[] {
   const name = optional(body, "pool_name", "string"), pool = name ? findPool(name) : undefined;
   if (name && !pool) throw new Refused("pool_not_found", refusals.pool_not_found(name));
   const before = optional(body, "before_id", "integer") ?? Number.MAX_SAFE_INTEGER, limit = between(optional(body, "limit", "integer") ?? 50, 1, 500);
-  return listMessages(CLI.id, `WHERE m.id < ? AND (? = '' OR m.pool_id = ?) ORDER BY m.id DESC LIMIT ?`, before, pool?.id ?? "", pool?.id ?? "", limit).reverse();
+  return lastMessages(CLI.id, "m.id < :before AND (:pool = '' OR m.pool_id = :pool)", { before, pool: pool?.id ?? "" }, limit);
+}
+
+/** What a new member learns of the past: the last messages to the whole pool, and how many there are. */
+export function broadcasts(poolId: string, me: string): { total: number; recent: InboxMessage[] } {
+  const where = `m.pool_id = :pool AND ${IS_BROADCAST}`;
+  const { total } = get<{ total: number }>(`SELECT COUNT(*) AS total FROM messages m WHERE ${where}`, { pool: poolId })!;
+  return { total, recent: lastMessages(me, where, { pool: poolId }, RECENT_ROWS) };
+}
+
+/** One message with its readers, a page of a pool, or the last direct messages of the caller. Notices are in no list. */
+export function history(body: Body, call: Call): PoolHistory | MessageHistory | { messages: InboxMessage[] } {
+  const me = authOrCli(body, call).id, id = optional(body, "message_id", "integer"), name = optional(body, "pool_name", "string");
+  if (id !== undefined) {
+    const message = readable(id, me, true);
+    const recipients = all<PeerRow & { read_at: string | null }>(
+      "SELECT p.*, r.read_at FROM message_recipients r JOIN peers p ON p.id = r.peer_id WHERE r.message_id = ? ORDER BY p.name", id);
+    return { message, recipients: recipients.map(({ read_at, ...peer }) => {
+      const { id, name, state, last_seen } = peerRef(peer);
+      return { id, name, read_at, state, last_seen };
+    }) };
+  }
+  if (name === undefined) {
+    return { messages: lastMessages(me, `m.pool_id IS NULL AND m.from_id <> 'system' AND (m.from_id = :me
+      OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.peer_id = :me))`, { me }, HISTORY_ROWS) };
+  }
+  const pool = findPool(name), before = optional(body, "before", "integer") ?? Number.MAX_SAFE_INTEGER;
+  if (!pool) throw new Refused("pool_not_found", refusals.pool_not_found(name));
+  if (me !== CLI.id && !get("SELECT 1 FROM pool_members WHERE pool_id = ? AND peer_id = ?", pool.id, me)) {
+    throw new Refused("not_a_member", refusals.not_a_member(pool.name));
+  }
+  const where = `m.pool_id = :pool AND m.from_id <> 'system' AND ${READABLE}`, params = { pool: pool.id, me, former: 1 };
+  const { total } = get<{ total: number }>(`SELECT COUNT(*) AS total FROM messages m WHERE ${where}`, params)!;
+  return { messages: lastMessages(me, `${where} AND m.id < :before`, { ...params, before }, HISTORY_ROWS), total };
 }

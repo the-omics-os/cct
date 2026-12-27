@@ -8,7 +8,7 @@ import { Refused, all, get, iso, now, tx } from "./db.ts";
 import { type Body, type Route, type Routes, optional, required, requireToken } from "./http.ts";
 import { countUnread, deliver, textOf, unread } from "./messages.ts";
 import { CLI, type PeerRow, auth } from "./peers.ts";
-import { type PoolRow, createPool, findPool, inviteTo, membersOf, poolsInUse } from "./pools.ts";
+import { type PoolRow, createPool, findPool, inviteTo, membersOf, poolsInUse, poolsOf } from "./pools.ts";
 import { connections, isOnline, stateOf } from "./presence.ts";
 
 const MAX_OFFLINE = 30, MAX_STALE = 5;
@@ -47,8 +47,7 @@ const poolInfo = (pool: PoolRow): PoolInfo =>
 
 function listPools(body: Body): PoolInfo[] {
   const peerId = optional(body, "peer_id", "string");
-  const ids = peerId ? all<{ pool_id: string }>("SELECT pool_id FROM pool_members WHERE peer_id = ? AND status = 'active'", peerId).map(({ pool_id }) => pool_id) : poolsInUse();
-  return ids.map((id) => findPool(id)!).filter(({ status }) => status === "active").map(poolInfo);
+  return (peerId ? poolsOf(peerId) : poolsInUse()).map(poolInfo);
 }
 
 function poolStatus(body: Body): PoolStatusResponse {

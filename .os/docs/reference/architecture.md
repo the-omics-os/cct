@@ -69,7 +69,7 @@ cct/
     WSL_INSTALL.md       WSL2 / Ubuntu install guide
 ```
 
-Test suites, by purpose: `test-integration.sh` (isolated broker, refuses occupied ports);
+Test suites, by purpose:
 `test-compact-surface.ts`, `test-compact-packed.ts`, `test-compact-measurements.ts`,
 `test-os-compact-installer.py`, `test-os-compact-live.py`, `test-os-compact-terminate.ts` (compact surface);
 `test-os-extension.ts`, `test-os-inbox-pump.ts`, `test-os-inbox-server.ts`, `test-presence-notices.ts`,

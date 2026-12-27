@@ -137,6 +137,28 @@ console.log("--- Removed functions");
   for (const path of ["/message/poll", "/message/check", "/pool/members", "/pool/set-busy", "/pool/set-ready", "/pool/busy-peers"]) check(`${path} is gone`, (await post(path, dev.auth)).status === 410);
 }
 
+console.log("--- Several servers of one session");
+{
+  const guessed = { name_is_explicit: false }, host = { runtime: "os", host_pid: 900_100, host_pid_start: "h", ...guessed };
+  const weak = await broker.session("os-host:900100", { ...host, name: "os-first" }, OLD), strong = await broker.session("os:S1", { ...host, name: "os-second" }, OLD);
+  check("os: a server that knows only the process has the identity of the session in it", strong.id === weak.id && strong.registered.secret === weak.registered.secret && strong.registered.name === "os-first");
+  check("os: another session in the same process has its own", (await broker.session("os:S2", { ...host, name: "os-third" }, OLD)).id !== weak.id);
+
+  const folder = { runtime: "opencode", ...guessed }, connections = async (id: string) => (await list()).find((peer) => peer.id === id)?.connections;
+  const first = await broker.session("opencode:work", { ...folder, name: "oc-first" }, OLD), second = await broker.session("opencode:work", { ...folder, name: "oc-second" }, OLD);
+  check("opencode: two programs in one folder are one peer with two connections", second.id === first.id && second.registered.secret === first.registered.secret && second.registered.name === "oc-first" && await connections(first.id) === 2);
+  await post("/pool/create", { ...first.auth, name: "folder" });
+  const one = (await first.unregister()).data;
+  check("one of them ends: the peer stays", one.unregistered === false && one.connections_remaining === 1 && await connections(first.id) === 1);
+  check("a second goodbye of the same program does not end the other", (await first.unregister()).data.unregistered === false);
+  await first.heartbeat();
+  check("a heartbeat brings a connection back", await connections(first.id) === 2);
+  await first.unregister();
+  check("both have ended", (await second.unregister()).data.unregistered === true);
+  const back = await broker.session("opencode:work", { runtime: "opencode", name: "oc-named" }, OLD);
+  check("on return: the same peer in the same pool, under the name that the user chose", back.id === first.id && back.registered.name === "oc-named" && (await post("/pool/status", { pool_name: "folder" })).data.members[0].peer_id === first.id);
+}
+
 console.log("--- Services and secrets");
 {
   check("a service registers and lives", (await post("/service/register", { id: "browser", name: "Browser", type: "http", url: "http://localhost:1/mcp" })).ok && (await post("/service/heartbeat", { id: "browser" })).ok);

@@ -14,9 +14,12 @@ import { clean, housekeep } from "./housekeeping.ts";
 import { type Routes, authMode, demandedToken, isLoopback, listen, loadLocalToken, serve, setAccess, writePrivate } from "./http.ts";
 import { withLegacy } from "./legacy.ts";
 import { lastError, log, logError } from "./log.ts";
-import { inbox, messageLog, read, send } from "./messages.ts";
+import { history, inbox, messageLog, read, send } from "./messages.ts";
 import { type PeerRow, findPeer, heartbeat, listPeers, register, rekey, setSummary, unregister } from "./peers.ts";
-import { poolCreate, poolInvite, poolJoin, poolLeave, poolMetadata, poolsInUse, restoreAllMemberships } from "./pools.ts";
+import {
+  poolClaim, poolClose, poolContext, poolCreate, poolInfo, poolInvite, poolJoin, poolLeave, poolMetadata, poolRemove, poolUnclaim, poolsInUse,
+  restoreAllMemberships,
+} from "./pools.ts";
 import { connections, onlineIds, startPresence, waker } from "./presence.ts";
 import { BACKUP_DIR, databaseBytes, migrate, schemaVersion } from "./schema.ts";
 import { listServices, registerService, serviceHeartbeat } from "./services.ts";
@@ -45,6 +48,13 @@ export const routes: Routes = withLegacy({
   "POST /pool/join": { access: "open", run: poolJoin },
   "POST /pool/invite": { access: "open", run: poolInvite },
   "POST /pool/leave": { access: "open", run: poolLeave },
+  "POST /pool/context": { access: "token", run: poolContext },
+  "POST /pool/info": { access: "token", run: poolInfo },
+  "POST /pool/history": { access: "token", run: history },
+  "POST /pool/remove": { access: "token", run: poolRemove },
+  "POST /pool/close": { access: "token", run: poolClose },
+  "POST /pool/claim": { access: "token", run: poolClaim },
+  "POST /pool/unclaim": { access: "token", run: poolUnclaim },
   "POST /pool/update-metadata": { access: "open", run: poolMetadata },
 
   "GET /services": { access: "open", run: listServices },
