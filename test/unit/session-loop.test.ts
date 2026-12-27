@@ -139,6 +139,23 @@ test("a broker that takes requests and gives no answer: a tool call ends after 1
   await running;
 });
 
+test("a broker that refuses the registration: a tool call says after 10 s what the broker said", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const { broker, self, loop } = await start(new FakeBroker(), runtime(), false);
+  broker.faults.set("/register", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return { ok: false, error: "unauthorized: this call needs the local token", code: "unauthorized" };
+  });
+  let error: any;
+  void loop.ready().catch((reason) => { error = reason; });
+  for (let i = 0; i < 110 && !error; i++) { mock.timers.tick(100); await settle(); }
+  assert.match(String(error?.message), /^unauthorized/);
+  broker.faults.clear();
+  const again = loop.ready();
+  for (let i = 0; i < 3; i++) { mock.timers.tick(100); await settle(); }
+  assert.equal((await again).id, self.id);
+});
+
 test("too many waits: polls for 15 s, then waits again", async () => {
   const { broker, self, loop } = await start();
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
