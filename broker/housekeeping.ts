@@ -37,11 +37,12 @@ export function housekeep(): void {
  * set where the answer to the send said that the recipient is offline.
  */
 function reportAway(): void {
-  const due = all<{ message_id: number; from_id: string; peer_id: string }>(
-    `SELECT r.message_id, m.from_id, r.peer_id FROM message_recipients r JOIN messages m ON m.id = r.message_id
-     WHERE r.read_at IS NULL AND r.bounced_at IS NULL AND m.to_id IS NOT NULL AND m.from_id NOT IN ('system', 'cli') ORDER BY r.message_id`)
-    .map((message) => ({ ...message, recipient: findPeer(message.peer_id)! }))
-    .filter(({ recipient }) => awayMs(recipient) >= AWAY_AFTER_MS);
+  // Peer by peer, because the index begins with the peer: a look at all unread messages would hold up requests.
+  const due = all<PeerRow>("SELECT * FROM peers").filter((peer) => awayMs(peer) >= AWAY_AFTER_MS).flatMap((recipient) =>
+    all<{ message_id: number; from_id: string }>(
+      `SELECT r.message_id, m.from_id FROM message_recipients r JOIN messages m ON m.id = r.message_id
+       WHERE r.peer_id = ? AND r.read_at IS NULL AND r.bounced_at IS NULL AND m.to_id IS NOT NULL AND m.from_id NOT IN ('system', 'cli')`, recipient.id)
+      .map((message) => ({ ...message, recipient })));
   if (!due.length) return;
   tx(() => {
     for (const { message_id, from_id, recipient } of due) {

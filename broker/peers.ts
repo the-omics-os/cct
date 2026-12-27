@@ -159,7 +159,7 @@ export function storeOffline(peer: PeerRow): void {
     if (!run("UPDATE peers SET status = 'dead', died_at = ? WHERE id = ? AND status = 'active'", time, peer.id)) return false;
     // A broker of 0.2.10 would send notices about its unread broadcasts otherwise, sweep after sweep.
     run(`UPDATE message_recipients SET bounced_at = ? WHERE peer_id = ? AND read_at IS NULL AND bounced_at IS NULL
-      AND message_id IN (SELECT id FROM messages WHERE pool_id IS NOT NULL AND to_id IS NULL)`, time, peer.id);
+      AND EXISTS (SELECT 1 FROM messages m WHERE m.id = message_id AND m.pool_id IS NOT NULL AND m.to_id IS NULL)`, time, peer.id);
     if (!canReturn(peer.session_key)) {
       const pools = all<{ pool_id: string }>("SELECT pool_id FROM pool_members WHERE peer_id = ? AND status = 'active'", peer.id);
       for (const { pool_id } of pools) endMembership(peer.id, pool_id, { at: time });
