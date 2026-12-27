@@ -73,8 +73,8 @@ const contextOf = ({ id, name, purpose }: PoolRow, me: string): Context =>
 
 let lastEnd = 0;
 /**
- * The time of leaving, of closing a pool or of a peer's end. Never the same twice, because a membership that ended at exactly the time of
- * its peer comes back with it. A clock that is set back counts: up to this time a former member may read.
+ * The time of leaving, of closing a pool or of the end of a peer. It is never the same twice, because a membership that ended at exactly
+ * the time of its peer comes back with it. If the clock was set back, the new time is taken: a former member may read up to it.
  */
 export function endTime(): string {
   const time = now();
