@@ -53,6 +53,9 @@ export function startedAt(pid: number): number {
   return Date.parse(`${out.stdout.trim()} UTC`) || 0;
 }
 
+/** The start time in the form that sessions send as `pid_start`. A broker takes another form for another process. */
+export const pidStart = (pid = process.pid) => spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim().replace(/\s+/g, "_");
+
 /** The folder with the hooks. A program is named by its checkout, or by `<package>/dist` for the compiled form. */
 export const packageRoot = (repo: string) => existsSync(join(repo, "package.json")) ? repo : dirname(repo);
 

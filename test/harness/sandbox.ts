@@ -319,6 +319,7 @@ export class Sandbox {
     let left = this.leftover();
     for (let i = 0; left.size && i < 20; i++) { await sleep(100); left = this.leftover(); }
     for (const pid of left.keys()) try { process.kill(pid, "SIGKILL"); } catch { /* It just ended. */ }
+    for (let i = 0; i < 20 && [...left.keys()].some(alive); i++) await sleep(50);
     const problems = [...left].map(([pid, name]) => `process ${pid} ${name} was left`).concat(this.violations);
     if (o.keep || problems.length || failures()) console.log(`     kept: ${this.root}`);
     else rmSync(this.root, { recursive: true, force: true });
