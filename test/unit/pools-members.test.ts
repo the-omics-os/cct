@@ -159,12 +159,13 @@ console.log("--- Close");
   await dev.post("/pool/claim", { pool_name: "sprint", task: "import" });
   await away.unregister();
   check("only the creator", (await close(dev, "sprint")).code === "creator_only" && row(id).status === "active");
-  const parked = ops.wait({ cursor: (await ops.wait()).cursor, timeout_ms: 5_000 }), closed = await close(lead, "sprint", { reason: 'All "merged"' });
+  const [parked, own] = await Promise.all([ops, lead].map(async (each) => { const { cursor } = await each.wait(); return { wait: each.wait({ cursor, timeout_ms: 1_000 }) }; }));
+  const closed = await close(lead, "sprint", { reason: 'All "merged"' });
   check("the answer", JSON.stringify(closed.data) === '{"freed_claims":[],"members":4}' && results.close("sprint", closed.data) === "Closed @sprint (4 members).", JSON.stringify(closed));
   const text = `Pool sprint was closed by lead/${lead.id}. Reason: "All \\"merged\\""`;
   check("each member gets a notice, online or not", (await notices(dev, "pool_closed")).at(-1) === text && (await notices(ops, "pool_closed")).at(-1) === text && (await notices(away, "pool_closed")).join() === text, (await notices(dev, "pool_closed")).join());
   check("not whoever closed it or had left", (await notices(lead, "pool_closed")).every((body) => body !== text) && (await notices(gone, "pool_closed")).length === 0);
-  check("open waits are answered", (await parked).changed && (await info(ops)).every(({ name }) => name !== "sprint"));
+  check("open waits are answered, also that of whoever closed it", (await parked.wait).changed && (await own.wait).changed && (await info(ops)).every(({ name }) => name !== "sprint"));
   check("messages from before still arrive", (await inbox(away)).some(({ message_id }) => message_id === last));
   check("the pool has ended for everybody", (await join(dev, "sprint")).code === "pool_ended" && (await close(lead, "sprint")).code === "pool_ended" && (await dev.post("/pool/claim", { pool_name: "sprint", task: "x" })).code === "pool_ended" && (await context(dev, "sprint")).code === "pool_ended"
     && (await cli("/pool/invite", { pool_name: "sprint", peers: ["dev"] })).code === "pool_ended");
@@ -201,6 +202,27 @@ console.log("--- What a broker of 0.2.x ended");
   check("a restored pool that sleeps for a week gives up its name like any other", (await lead.post("/pool/create", { name: "solo" })).data.replaced === solo);
   await dev.heartbeat();
   check("and does not come back", mine() === "team" && row(solo).name === `solo~${solo}` && row(solo).status === "archived");
+}
+{
+  // A broker is faster than a millisecond, and only the time tells what ended together with the session.
+  const stamps: string[] = [];
+  let kept = 0;
+  for (let i = 0; i < 20; i++) {
+    const quick = await broker.session(`quick-${i}`);
+    await pool(`left-${i}`, quick, lead);
+    await pool(`shut-${i}`, lead, quick);
+    await Promise.all([quick.post("/pool/leave", { pool_name: `left-${i}` }), quick.unregister(), close(lead, `shut-${i}`)]);
+    stamps.push(get<{ died_at: string }>("SELECT died_at FROM peers WHERE id = ?", quick.id)!.died_at, ...all<{ left_at: string }>("SELECT left_at FROM pool_members WHERE peer_id = ?", quick.id).map(({ left_at }) => left_at));
+    await quick.heartbeat();
+    kept += (await info(quick)).length;
+  }
+  check("leaving, closing and the end of a session never have the same time, so no pool comes back that was left or closed", new Set(stamps).size === 60 && kept === 0, `${new Set(stamps).size} of 60, ${kept} came back`);
+  const brief = await broker.session("once:4", { name: "back" });
+  await pool("over", lead, brief);
+  await brief.unregister();   // It cannot come back, so its membership ends with it.
+  await close(lead, "over");
+  await brief.heartbeat();   // It does.
+  check("nor one that was closed after the session had ended", (await info(brief)).length === 0 && (await context(lead, "over")).code === "pool_ended");
 }
 {
   const waker = await broker.session("ready"), old = await broker.session("older", {}, { old: true }), deaf = await broker.session("deaf");

@@ -71,6 +71,17 @@ const contextOf = ({ id, name, purpose }: PoolRow, me: string): Context =>
 
 // --- Memberships; call these inside tx() ---
 
+let lastEnd = 0;
+/**
+ * The time of leaving, of closing a pool or of a peer's end. Never the same twice, because a membership that ended at exactly the time of
+ * its peer comes back with it. A clock that is set back counts: up to this time a former member may read.
+ */
+export function endTime(): string {
+  const time = now();
+  lastEnd = time > lastEnd || time < lastEnd - 1_000 ? time : lastEnd + 1;
+  return iso(lastEnd);
+}
+
 /** Makes a peer an active member, also a creator that had left: since then every member manages the pool. False: it is a member already. */
 export function addMember(poolId: string, peerId: string, role: "creator" | "member" = "member"): boolean {
   const added = run(`INSERT INTO pool_members (pool_id, peer_id, role, status, joined_at) VALUES (?, ?, ?, 'active', ?)
@@ -84,7 +95,7 @@ export function addMember(poolId: string, peerId: string, role: "creator" | "mem
  * Ends a membership, and the pool with its last one. The open claims of that member are free again; it returns their names, or undefined
  * if the peer was no member. `removedBy` is empty if it left by itself.
  */
-export function endMembership(peerId: string, poolId: string, { at = iso(), removedBy = null }: { at?: string; removedBy?: string | null } = {}): string[] | undefined {
+export function endMembership(peerId: string, poolId: string, { at = endTime(), removedBy = null }: { at?: string; removedBy?: string | null } = {}): string[] | undefined {
   if (!run("UPDATE pool_members SET status = 'left', left_at = ?, removed_by = ? WHERE pool_id = ? AND peer_id = ? AND status = 'active'",
     at, removedBy, poolId, peerId)) return undefined;
   run(`UPDATE pools SET status = 'archived' WHERE id = ?
@@ -100,7 +111,7 @@ export function endMembership(peerId: string, poolId: string, { at = iso(), remo
 function endPool(poolId: string): void {
   for (const { id } of membersOf(poolId)) touch(id);
   run(`UPDATE pool_members SET status = 'left', left_at = :time WHERE pool_id = :pool AND (status = 'active'
-    OR left_at = (SELECT died_at FROM peers p WHERE p.id = pool_members.peer_id))`, { time: iso(), pool: poolId });
+    OR left_at = (SELECT died_at FROM peers p WHERE p.id = pool_members.peer_id))`, { time: endTime(), pool: poolId });
   run("UPDATE pools SET status = 'archived' WHERE id = ?", poolId);
 }
 

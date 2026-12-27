@@ -6,7 +6,7 @@ import { PROTOCOL, VERSION } from "../shared/version.ts";
 import { Refused, all, get, iso, run, tx } from "./db.ts";
 import { type Body, type Call, optional, required, sameSecret } from "./http.ts";
 import { log, logError } from "./log.ts";
-import { endMembership, restoreMemberships } from "./pools.ts";
+import { endMembership, endTime, restoreMemberships } from "./pools.ts";
 import { type Lease, canReturn, connections, dropConnection, isOnline, signOfLife, stateOf, waker } from "./presence.ts";
 
 /** `status` is only stored for a broker of 0.2.10 after a rollback. Nothing here reads it to find out who is online. */
@@ -156,7 +156,7 @@ export function unregister(body: Body): { unregistered: boolean; connections_rem
  * cannot come back.
  */
 export function storeOffline(peer: PeerRow): void {
-  const time = iso();
+  const time = endTime();
   const stored = tx(() => {
     if (!run("UPDATE peers SET status = 'dead', died_at = ? WHERE id = ? AND status = 'active'", time, peer.id)) return false;
     // A broker of 0.2.10 would send notices about its unread broadcasts otherwise, sweep after sweep.
