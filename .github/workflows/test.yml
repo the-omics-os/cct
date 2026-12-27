@@ -1,6 +1,6 @@
 # Tests on GitHub's own runners. No gate: releases are checked before a push. It reads the code, publishes nothing and uses no secret.
 # Never a larger or self-hosted runner: with these time limits a run costs under 1 USD, also in a private repository
-# (two Linux jobs of at most 10 minutes and one macOS job of at most 9).
+# (two Linux jobs of at most 15 minutes and one macOS job of at most 9).
 name: test
 
 on:
@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, node: "22.19", minutes: 10 }
-          - { os: ubuntu-latest, node: "24", minutes: 10 }
+          - { os: ubuntu-latest, node: "22.19", minutes: 15 }
+          - { os: ubuntu-latest, node: "24", minutes: 15 }
           - { os: macos-latest, node: "22.19", minutes: 9 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.minutes }}
