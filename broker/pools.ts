@@ -33,7 +33,7 @@ export function openPool(text: string): PoolRow {
 
 /** Active members in the order in which they joined. One that has ended for good is left out already before its membership is. */
 export const membersOf = (poolId: string): (PeerRow & { role: "creator" | "member" })[] => all<PeerRow & { role: "creator" | "member" }>(
-  `SELECT p.*, m.role FROM pool_members m JOIN peers p ON p.id = m.peer_id WHERE m.pool_id = ? AND m.status = 'active' ORDER BY m.joined_at`, poolId)
+  `SELECT p.*, m.role FROM pool_members m JOIN peers p ON p.id = m.peer_id WHERE m.pool_id = ? AND m.status = 'active' ORDER BY m.joined_at, m.rowid`, poolId)
   .filter((member) => stateOf(member) !== "gone");
 
 export const isMember = (poolId: string, peerId: string): boolean =>
@@ -63,7 +63,7 @@ const memberRefs = (poolId: string): MemberRef[] => membersOf(poolId).map((membe
 
 const claimsOf = (poolId: string): Claim[] => all(
   `SELECT c.task, c.owner_id, p.name AS owner_name, c.claimed_at, c.done_at FROM pool_claims c LEFT JOIN peers p ON p.id = c.owner_id
-   WHERE c.pool_id = ? ORDER BY c.claimed_at`, poolId);
+   WHERE c.pool_id = ? ORDER BY c.claimed_at, c.rowid`, poolId);
 
 /** What a member needs to know to take part. */
 const contextOf = ({ id, name, purpose }: PoolRow, me: string): Context =>
