@@ -4,7 +4,7 @@ import { BrokerUnreachable } from "../shared/client.ts";
 import { noStartReason } from "../shared/ensure-broker.ts";
 import { checkText, contextText, results } from "../shared/message-text.ts";
 import type { Answer, PoolEntry } from "../shared/types.ts";
-import { type Me, Refused } from "./identity.ts";
+import { Refused } from "./identity.ts";
 import type { Loop } from "./loop.ts";
 import { IGNORED, alsoOpen, candidates, ended, idChanged, mainAgentReads, notReachable, versionNotice, wakeLine } from "./texts.ts";
 

@@ -112,13 +112,7 @@ trap cleanup EXIT
 
 # --- Unit tests (no broker needed) ---
 
-echo "=== Codex session resolution unit tests ==="
-if npx tsx "$(cd "$(dirname "$0")" && pwd)/unit/codex-session.test.ts"; then
-  pass "codex-session unit tests"
-else
-  fail "codex-session unit tests"
-fi
-
+echo "=== Unit tests ==="
 if npx tsx "$(cd "$(dirname "$0")" && pwd)/cache/compact-surface.test.ts"; then
   pass "compact-surface unit tests"
 else

@@ -2,7 +2,7 @@
 // waiters. The server never ends because of the broker, for not every agent program would start it again.
 import type { InboxState, Link, Runtime, Wake } from "../runtimes/types.ts";
 import { type BrokerClient, BrokerUnreachable, type CallOptions, retryDelay } from "../shared/client.ts";
-import { HEARTBEAT_INTERVAL_MS, OLD_BROKER_CHECK_MS, PEER_NOT_FOUND, POLL_INTERVAL_MS } from "../shared/constants.ts";
+import { OLD_BROKER_CHECK_MS, PEER_NOT_FOUND, POLL_INTERVAL_MS } from "../shared/constants.ts";
 import { reviveBroker } from "../shared/ensure-broker.ts";
 import { wakes } from "../shared/message-rules.ts";
 import type { Answer, PostEndpoints, WaitResponse } from "../shared/types.ts";
