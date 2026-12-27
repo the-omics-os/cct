@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { check, finish } from "../harness/check.ts";
-import { REPO } from "../harness/env.ts";
+import { REPO, sleep } from "../harness/env.ts";
 import { sandbox } from "../harness/sandbox.ts";
 import { exportRef } from "../harness/versions.ts";
 
@@ -37,6 +37,7 @@ const [open, closed, guest, aged, renamed] = [await register("open"), await regi
 const [team, lone, left, guests, ancient, given] = [await pool("team", open, closed), await pool("lone", closed), await pool("left", open, closed), await pool("guests", guest), await pool("ancient", aged), await pool("given", renamed)];
 await box.post("/message/send", { ...open.auth, to_peer_id: closed.id, body: "for later" }, old);
 await box.post("/pool/leave", { ...closed.auth, pool_name: "left" }, old);
+await sleep(5);   // Only the time tells who left a pool from whose membership ended with the session, so it must not be the same millisecond.
 for (const peer of [closed, guest, aged, renamed]) await close(peer);
 check("0.2.10 has ended the memberships and the empty pools", membership(team, closed) === "left" && poolStatus(lone) === "archived");
 await box.stopBroker("SIGKILL");   // What it wrote is partly only in the WAL.
