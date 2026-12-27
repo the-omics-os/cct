@@ -38,9 +38,10 @@ export class Inbox {
   check(request: RequestId, signal: AbortSignal): Promise<string> {
     return this.loop.queue(async () => {
       for (;;) {
+        const me = await this.loop.ready();
         const answer = await this.loop.call("/message/inbox", { exclude_ids: this.handed(), limit: PAGE_ROWS, max_bytes: PAGE_BYTES });
         if (!answer.ok) throw new Refused(answer);
-        const me = this.loop.identity.me!, { messages, set_aside } = answer.data;
+        const { messages, set_aside } = answer.data;
         const contexts = await this.contexts(messages, me);
         if (signal.aborted) return "";
         // The session went on to another conversation meanwhile, which must not see the mail of this one.

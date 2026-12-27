@@ -95,6 +95,7 @@ export class Loop {
     for (let failures = 0; !this.stopped;) {
       try {
         await this.identity.follow();
+        if (this.stopped) return;
         if (!this.identity.me) {
           await this.pause(Date.now() - this.began < EAGER_MS ? 100 : LOOK_MS);
           continue;
@@ -184,6 +185,7 @@ export class Loop {
     if (!isLost(answer) || !me) throw new Refused(answer);
     this.cursor = undefined;
     await this.identity.again(me);
+    await this.pause(retryDelay(0)); // In case the broker forgets it at once again.
   }
 
   private stateOf({ items, unread, notices, pools }: WaitResponse): InboxState {
