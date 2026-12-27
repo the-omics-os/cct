@@ -85,8 +85,16 @@ function afterLastEnd(): number {
  */
 export const endTime = (): string => iso(lastEnd = afterLastEnd());
 
-/** The time of a new message: a former member may read up to the time it left, and nothing that was sent after it. */
-export const messageTime = (): string => iso(afterLastEnd());
+/**
+ * The time of a new message. A former member may read up to the time it left, and nothing that was sent after it. When the clock was set
+ * back, the time it left can lie ahead, so that is set back too. Except where a membership ended with its peer: the same time brings it back.
+ */
+export function messageTime(poolId: string | null): string {
+  const time = iso(afterLastEnd());
+  if (poolId) run(`UPDATE pool_members SET left_at = ? WHERE pool_id = ? AND status = 'left' AND left_at >= ?
+    AND left_at IS NOT (SELECT died_at FROM peers p WHERE p.id = pool_members.peer_id)`, iso(Date.parse(time) - 1), poolId, time);
+  return time;
+}
 
 /** Makes a peer an active member, also a creator that had left: since then every member manages the pool. False: it is a member already. */
 export function addMember(poolId: string, peerId: string, role: "creator" | "member" = "member"): boolean {

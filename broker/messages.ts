@@ -49,7 +49,7 @@ export interface NewMessage {
 
 /** Stores a message for its recipients and answers their waits after the commit. Call it inside tx(). */
 export function insertMessage(message: NewMessage, recipientIds: readonly string[]): { message_id: number; seq: number } {
-  const time = messageTime();
+  const time = messageTime(message.pool_id);
   const row = get<{ message_id: number; seq: number }>(
     `INSERT INTO messages (pool_id, from_id, from_name, body, msg_type, to_id, reply_to, urgency, client_key, created_at, seq)
      VALUES (:pool_id, :from_id, :from_name, :body, :msg_type, :to_id, :reply_to, :urgency, :client_key, :time,

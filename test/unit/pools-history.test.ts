@@ -103,6 +103,25 @@ console.log("--- Former members");
   check("nor does it see what is sent at once after it is out, however fast that is", right === 60, `${right} of 60`);
 }
 
+{
+  // The clock of a computer can be set back. The end of a membership then lies in the future.
+  const pool_name = "clock", gone = await broker.session("gone"), away = await broker.session("once:9", { name: "away" });
+  await lead.post("/pool/create", { name: pool_name });
+  for (const each of [dev, gone, away]) await each.post("/pool/join", { pool_name });
+  await send(lead, "@clock", "long before");
+  broker.clock.advance(2 * 3_600_000);
+  for (const each of [lead, dev, gone, away]) await each.heartbeat();
+  await lead.post("/pool/remove", { pool_name, peer: "gone" });
+  await dev.post("/pool/leave", { pool_name });
+  await away.unregister();   // Its membership ends with it.
+  broker.clock.advance(-3_600_000);
+  const secret = await send(lead, "@clock", "after they were out");
+  check("nor what is sent after the clock was set back", await page(gone, pool_name) === "long before" && await page(dev, pool_name) === "long before" && (await history(gone, { message_id: secret })).code === "bad_reply_to", `${await page(gone, pool_name)} | ${await page(dev, pool_name)}`);
+  await away.heartbeat();
+  check("one whose membership ended with its session still gets it back", (await page(away, pool_name)) === "long before,after they were out" && (await lead.post("/pool/context", { pool_name })).data.members.length === 2);
+  broker.clock.advance(3_600_000);
+}
+
 console.log("--- Direct messages");
 {
   const none = await history(await broker.session("newcomer"));
