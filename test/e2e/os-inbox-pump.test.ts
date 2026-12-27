@@ -246,11 +246,29 @@ try {
     assert.equal(f.retries, 1, "/cct-wake resume restarts delivery");
     f.begin(); f.context(f.staged[0]); f.end(); f.receipt([1]);
   });
+  // The refused text stays in the context, so each retry would be refused again.
+  for (const [errorMessage, rawStopReason] of [["The model refused to complete the request"], ["This request was declined.", "refusal"], ["Provider stopped with: sensitive"],
+    ["Provider finish_reason: content_filter", "content_filter"], ["Response incomplete: content_filter"], ["Provider stopped with: PROHIBITED_CONTENT"]]) {
+    test(`a refusal pauses delivery and says so once: ${errorMessage}`, f => {
+      f.mode = "tui";
+      f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message);
+      f.event("turn_end", { outcome: "error", message: { role: "assistant", stopReason: "error", errorMessage, rawStopReason }, entries: [] });
+      f.settle(); f.noReceipt();
+      for (let i = 0; i < 10; i++) { now += 60_000; f.offer(); f.tick(); }
+      assert.equal(f.retries, 0);
+      assert.equal(f.statuses.at(-1), "CCT: fixture | paused: request error");
+      assert.equal(f.notifications.filter(text => text.includes(errorMessage)).length, 1);
+    });
+  }
   test("a transient provider error still retries with backoff", f => {
     f.offer(); f.tick(); f.begin(); f.context(f.sends[0].message);
     f.event("turn_end", { outcome: "error", message: { role: "assistant", stopReason: "error", errorMessage: "529 Overloaded" }, entries: [] });
     f.settle(); now += 60_000; f.offer(); f.tick();
     assert.equal(f.retries, 1);
+    f.begin(); f.context(f.staged[0]);
+    f.event("turn_end", { outcome: "error", message: { role: "assistant", stopReason: "error", errorMessage: "connect: connection refused" }, entries: [] });
+    f.settle(); now += 60_000; f.offer(); f.tick();
+    assert.equal(f.retries, 2);
   });
   // Regression: a worker that never receives human input used to accumulate a
   // lifetime wake streak (20+) and then wait up to ten minutes for every DM.

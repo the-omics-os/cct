@@ -152,8 +152,9 @@ test("start times: the text of 0.2.x for the broker, and a number", () => {
 });
 
 test("one-shot runs and terminals, as wait.sh tests them", () => {
-  for (const line of ["claude -p hi", "claude --print", "claude -cp x", "node claude -pc"]) assert.ok(isOneShot(line), line);
+  for (const line of ["claude -p hi", "claude --print", "claude -cp x", "node /a/claude -pc", "claude --model x -p hi", "claude -c -p hi", "claude hi there --print"]) assert.ok(isOneShot(line), line);
   for (const line of ["claude", "claude --permission-mode plan", "claude --resume abc", "claude -c", "claude x-p", "claude -3p"]) assert.ok(!isOneShot(line), line);
+  for (const line of ["claude Create it with mkdir -p", "claude --model x --yolo Clean up: find . -type f -empty", "/a/claude --resume abc go on -p"]) assert.ok(!isOneShot(line), `a prompt: ${line}`);
   assert.deepEqual(["ttys001", "pts/3", "??", "?", "-", ""].map(hasTerminal), [true, true, false, false, false, false]);
 });
 

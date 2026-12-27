@@ -46,7 +46,7 @@ export class Inbox {
         if (signal.aborted) return "";
         // The session went on to another conversation meanwhile, which must not see the mail of this one.
         if (this.loop.identity.me !== me) continue;
-        const text = checkText(me, answer.data, { again: this.shownTo(me) });
+        const text = checkText(me, answer.data, { again: new Set([...this.shownTo(me), ...this.loop.files.handedElsewhere(me.id)]) });
         if (messages.length) {
           this.batches.set(request, { ids: messages.map(({ message_id }) => message_id), aside: set_aside.map(({ pool_id, last_id }) => ({ pool_id, last_id })), settled: false });
           this.note(me);

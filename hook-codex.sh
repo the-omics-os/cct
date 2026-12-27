@@ -12,11 +12,12 @@ SessionStart) clear "$K.told"; pass ;;                         # started, resume
 Stop) turn idle; pass ;;
 Interrupt) turn held; pass ;;                                  # after Esc no doorbell until the user writes again
 UserPromptSubmit)
-  get "$K.turn"; case "$G" in busy|held) clear "$K.told" ;; esac   # an error or Esc cut the last turn off
+  # An error or Esc cut the last turn off. Our own doorbell does not count: if its turn fails too, the same message would ring for ever.
+  if prompt 'CCT notice'; then BELL=1; else BELL=""; get "$K.turn"; case "$G" in busy|held) clear "$K.told" ;; esac; fi
   turn busy
   if pick "$K".*.state; then HAVE=1
   elif [ -d "$S" ] && host codex; then put "$S/$H.session" "$SID|prompt"; fi   # a CCT server without a chat takes this one
-  prompt 'CCT notice' && { rm -f "$K.bell"; pass; } ;;         # our own doorbell has arrived
+  [ -n "$BELL" ] && { rm -f "$K.bell"; pass; } ;;              # it has arrived
 PreToolUse)
   turn busy                                                    # its time says that the turn still runs
   field tool_name

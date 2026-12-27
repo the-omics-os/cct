@@ -36,8 +36,8 @@ test("wake: a living monitor of this grok", () => {
 
 test("wake is off for a run for one answer and with CCT_WAKE=0", async () => {
   write(`${stand.pid}.waiter`, `${process.pid}\n`);
-  for (const [args, off] of [[["-p", "do it"], true], [["--prompt=do it"], true], [["--prompt", "do it"], true], [["--prompt-file"], false], [["--yolo"], false]] as const) {
-    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "--", ...args], { stdio: "ignore" });
+  for (const [args, off] of [[["-p", "do it"], true], [["run mkdir -p x"], false], [["--prompt=do it"], true], [["--prompt", "do it"], true], [["--prompt-file"], false], [["--yolo"], false]] as const) {
+    const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},60_000)", "/x/grok", ...args], { stdio: "ignore" });
     try {
       await until("it runs", () => commandLine(child.pid!).includes(args[0]));
       write(`${child.pid}.waiter`, `${process.pid}\n`);

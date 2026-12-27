@@ -1,8 +1,8 @@
 // test: fast
-// test: cases doorbell; held; no-hooks; chats; never
+// test: cases doorbell; failed; held; no-hooks; chats; never
 // Codex with a real server and the real hooks: which chat a server belongs to, and the doorbell that starts an idle one. The simulator reports
 // two doorbells for one message, a repeated line and hooks that fail.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { check, finish } from "../harness/check.ts";
@@ -28,6 +28,8 @@ async function send(to: string, urgency?: "now" | "next"): Promise<number> {
   return Number(/#(\d+)/.exec(text)![1]);
 }
 const file = (chat: string, kind: string) => { try { return readFileSync(join(box.dir, "sessions", `${chat}.${kind}`), "utf8").trim(); } catch { return "none"; } };
+/** The file of a chat was written so long ago. */
+const age = (chat: string, kind: string, minutes: number) => { const at = Date.now() / 1000 - minutes * 60; utimesSync(join(box.dir, "sessions", `${chat}.${kind}`), at, at); };
 const state = (a: Agent, chat = a.key) => file(chat, `${a.serverPid}.state`).split("|");
 const known = (a: Codex, count: number) => until(`${count} unread`, () => state(a.agent)[4] === String(count), 3_000);
 const status = (a: Agent) => a.tool("cct", { action: "status" });
@@ -111,6 +113,32 @@ const cases: Record<string, () => Promise<void>> = {
     await a.agent.host.quit();
   },
 
+  async failed() {
+    // An API error or a usage limit: the turn ends without the Stop hook, so the mark stays `busy`, which counts as over after 10 minutes.
+    const a = await codex(box, chatId(20)), fail = async () => { a.busy = false; };
+    a.onWake = fail;
+    await a.prompt("work");
+    await fail();
+    age(chatId(20), "turn", 11);
+    await send(a.agent.id);
+    await rung(a, 1);
+    age(chatId(20), "turn", 11);
+    await sleep(7_000);
+    same("the turn of a doorbell fails too: the same message does not ring again", a.doorbells.length, 1);
+    const read = reading(a);
+    await send(a.agent.id);
+    await rung(a, 2);
+    same("  the next one does, and its turn reads both", read.join(), `${n - 1},${n}`);
+
+    await a.prompt("work");
+    await send(a.agent.id);
+    await known(a, 1);
+    check("told in a turn of the user that then fails", (await a.tool("shell")).refused);
+    await fail();
+    same("  the next prompt tells it again", (await a.prompt("go on")).context, `CCT: 1 unread message(s) (DM:1). Read them with ${CHECK} first.`);
+    await a.agent.host.quit();
+  },
+
   async held() {
     const a = await codex(box, chatId(2)), read = reading(a);
     await a.prompt("work");
@@ -182,6 +210,16 @@ const cases: Record<string, () => Promise<void>> = {
     await send(a.agent.id);
     await rung(a, 2);
     check("  and the next message rings", true);
+    a.onWake = async () => {};
+    await send(a.agent.id);
+    await rung(a, 3);
+    a.onWake = () => a.tool(CHECK);
+    await send(a.agent.id);
+    await sleep(1_500);
+    same("its turn ends without a check: nobody can tell, so nothing rings", a.doorbells.length, 3);
+    age(chatId(3), "bell", 61);
+    await rung(a, 4);
+    same("  but not for ever: after an hour the message that waits rings", state(a.agent)[4], "0");
     await a.agent.host.quit();
   },
 

@@ -155,6 +155,15 @@ test("terminate answers first", async () => {
   await until("the end", () => killed() === 1);
 });
 
+test("terminate leaves a background process alone that may hold other chats", async () => {
+  const host = (tty: string) => runtime({ sharedHost: true, host: { ...runtime().host, tty } });
+  const shared = await start(host("??")), alone = await start(host("ttys001"));
+  assert.equal(await shared.cct("terminate", { reason: "done" }), "! This background process may hold other chats, so CCT does not end it. Ask your user to close this chat.");
+  assert.equal(await alone.cct("terminate", { reason: "done" }), `Terminating session: "done"`);
+  await until("the end", () => alone.killed() === 1);
+  assert.equal(shared.killed(), 0);
+});
+
 test("the tools for os: send is an action, and there is no send tool", async () => {
   const { broker, call, cct } = await start(runtime({ tools: "two" }));
   assert.deepEqual(toolList("two").map(({ name }) => name), ["cct_check_messages", "cct"]);

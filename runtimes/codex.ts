@@ -16,6 +16,8 @@ const QUEUE_SINCE = "0.149";
 const QUEUE_MS = 30_000;
 /** A turn without any tool call for so long has ended without the hook, for example with an error. */
 const BUSY_MS = 10 * 60_000;
+/** Nobody tells when Codex drops a doorbell, or when its turn ends without a check and without hooks. After so long another one may ring. */
+const BELL_MS = 60 * 60_000;
 /** Collects a burst, and a tool hook, a check or Esc can come first. */
 const COLLECT_MS = 1_000;
 
@@ -130,6 +132,9 @@ class Doorbell {
 
   private async ring({ chat, wakeId, blockId }: typeof this.latest): Promise<void> {
     const bell = file(chat, "bell"), told = file(chat, "told"), before = read(told), now = String(Math.max(blockId, Number(before) || 0));
+    // Only one that is there: another server of this chat may create it in this very moment.
+    const rung = changedAt(bell);
+    if (rung && Date.now() - rung > BELL_MS) remove(bell);
     try { writeFileSync(bell, `${wakeId}\n`, { flag: "wx", mode: 0o600 }); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") remove(bell);   // a full disk leaves an empty file
       return;

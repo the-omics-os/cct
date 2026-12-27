@@ -102,6 +102,13 @@ for (const shell of SHELLS) {
   const below = async (env: Record<string, string>) => saw(await agent.run(["/bin/sh", "-c", `"${shell}" "${agent.root}/hook.sh"; true`], { input: JSON.stringify(call()), env }).done);
   same(at("below another shell without CLAUDE_PID"), await below({}), "pass");
   same(at("below another shell with CLAUDE_PID"), await below({ CLAUDE_PID: String(pid) }), refusal(3, "DM:1,billing:2"));
+  // A Claude without CCT that an agent started in its shell can inherit the variable.
+  files.write("told", "");
+  files.write("session", "s2|startup\n");
+  same(at("  which names a Claude with another session: its mail is not ours"), `${await below({ CLAUDE_PID: String(pid) })}|${files.text("told")}`, "pass|");
+  files.write("session", "s1|resume\n");
+  same(at("  or one with this session"), await below({ CLAUDE_PID: String(pid) }), refusal(3, "DM:1,billing:2"));
+  rmSync(files.path("session"));
   files.write("told", "");
   same(at("run by grok: silent"), await hook(call(), { env: { GROK_HOOK_EVENT: "pre_tool_use" } }), "pass");
   same(at("  the same without grok speaks"), await hook(call()), refusal(3, "DM:1,billing:2"));
