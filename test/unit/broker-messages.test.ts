@@ -157,6 +157,8 @@ console.log("--- Repeated sends");
   await dev.post("/pool/leave", { pool_name: short.name });
   await lead.post("/pool/leave", { pool_name: short.name });
   check("a repeat is answered although the pool has ended since", (await send(lead, `${short.all}/dev`, { client_key: "k2" })).data.message_id === said.message_id);
+  const cut = { body: "cut in the middle of an emoji \ud83d", client_key: "k3" }, sent = await send(lead, "dev", cut), repeated = await send(lead, "dev", cut);
+  check("also of a text that the database cannot store as it is", sent.ok && repeated.data?.duplicate === true && repeated.data.message_id === sent.data.message_id, JSON.stringify(repeated));
 }
 
 console.log("--- Offline recipients");

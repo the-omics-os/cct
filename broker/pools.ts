@@ -85,8 +85,16 @@ function afterLastEnd(): number {
  */
 export const endTime = (): string => iso(lastEnd = afterLastEnd());
 
-/** The time of a new message: a former member may read up to the time it left, and nothing that was sent after it. */
-export const messageTime = (): string => iso(afterLastEnd());
+/**
+ * The time of a new message. A former member may read up to the time it left, and nothing that was sent after it. When the clock was set
+ * back, the time it left can lie ahead, so that is set back too. Except where a membership ended with its peer: the same time brings it back.
+ */
+export function messageTime(poolId: string | null): string {
+  const time = iso(afterLastEnd());
+  if (poolId) run(`UPDATE pool_members SET left_at = ? WHERE pool_id = ? AND status = 'left' AND left_at >= ?
+    AND left_at IS NOT (SELECT died_at FROM peers p WHERE p.id = pool_members.peer_id)`, iso(Date.parse(time) - 1), poolId, time);
+  return time;
+}
 
 /** Makes a peer an active member, also a creator that had left: since then every member manages the pool. False: it is a member already. */
 export function addMember(poolId: string, peerId: string, role: "creator" | "member" = "member"): boolean {
@@ -122,8 +130,9 @@ function endPool(poolId: string): void {
 }
 
 // A broker of 0.2.x ends the memberships of a session when that closes, and gives them the time of its death. So does this broker for a
-// peer that cannot come back, which then sometimes does. Pools whose name was given to a new one have ended for good.
-const RESTORE = `UPDATE pool_members SET status = 'active', left_at = NULL WHERE status = 'left' AND removed_by IS NULL
+// peer that cannot come back, which then sometimes does. No removal has that time: with it, `removed_by` is only what an invite by a
+// broker of 0.2.x left there. Pools whose name was given to a new one have ended for good.
+const RESTORE = `UPDATE pool_members SET status = 'active', left_at = NULL, removed_by = NULL WHERE status = 'left'
   AND pool_id IN (SELECT id FROM pools WHERE substr(name, -(length(id) + 1)) <> '~' || id)`;
 const REOPEN = `UPDATE pools SET status = 'active' WHERE status = 'archived'
   AND EXISTS (SELECT 1 FROM pool_members m WHERE m.pool_id = pools.id AND m.status = 'active')`;
@@ -280,6 +289,10 @@ type ClaimRow = Omit<Claim, "owner_name">;
 const claimOf = (poolId: string, task: string): ClaimRow | undefined =>
   get<ClaimRow>("SELECT task, owner_id, claimed_at, done_at FROM pool_claims WHERE pool_id = ? AND task_key = ?", poolId, taskKey(task));
 
+/** In a full pool a new claim takes the place of the task that was finished first: only its owner could unclaim that. False: none is finished. */
+const dropOldestDone = (poolId: string): boolean => !!run(
+  "DELETE FROM pool_claims WHERE rowid = (SELECT rowid FROM pool_claims WHERE pool_id = ? AND done_at IS NOT NULL ORDER BY done_at, rowid LIMIT 1)", poolId);
+
 function taskOf(body: Body): string {
   if (!isTaskName(body.task)) throw new Refused("bad_task", refusals.bad_task);
   return body.task.trim();
@@ -292,7 +305,7 @@ export function poolClaim(body: Body): ClaimResponse {
     const pool = poolFor(required(body, "pool_name", "string"), me.id), others = claimsOf(pool.id), old = claimOf(pool.id, task);
     const owner = old && findPeer(old.owner_id), mine = !!old && old.owner_id === me.id && !old.done_at;
     const free = !!old && !mine && (!!old.done_at || !owner || awayMs(owner) >= AWAY_AFTER_MS), taken = !old || takeover && free;
-    if (!old && others.length >= MAX_CLAIMS) throw new Refused("too_many_claims", refusals.too_many_claims);
+    if (!old && others.length >= MAX_CLAIMS && !dropOldestDone(pool.id)) throw new Refused("too_many_claims", refusals.too_many_claims);
     if (taken) {
       run(`INSERT INTO pool_claims (pool_id, task_key, task, owner_id, claimed_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(pool_id, task_key) DO UPDATE SET owner_id = excluded.owner_id, claimed_at = excluded.claimed_at, done_at = NULL`,

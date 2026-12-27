@@ -1,6 +1,6 @@
-// test: cases sweep; keys; claims
+// test: cases sweep; keys; claims; removed
 // What one sweep of 0.2.10 does with sessions that the new broker stored as offline; an identity with two
-// keys over a rollback; tasks of those who left a pool under 0.2.10.
+// keys over a rollback; tasks of those who left a pool under 0.2.10; a removed member that is invited there again.
 import { check, finish } from "../harness/check.ts";
 import { clockBroker } from "../harness/clock.ts";
 import { pidStart } from "../harness/env.ts";
@@ -90,6 +90,28 @@ if (WHAT === "claims") {
   const kept = (await claim(stays, "task-of-who-closes", true)).data;
   same("that of one that only closed its session stays with it", `${kept.claimed} ${kept.owner_id}`, `false ${fresh[1].id}`);
   same("a finished task stays finished", (await claim(stays, "finished")).data.claimed, false);
+}
+
+if (WHAT === "removed") {
+  const lead = await newSession(box, "lead"), invited = await newSession(box, "invited"), out = await newSession(box, "out");
+  await lead.post("/pool/create", { name: "team" });
+  await lead.post("/pool/invite", { pool_name: "team", peers: ["invited", "out"] });
+  for (const peer of [invited, out]) {
+    await lead.post("/pool/remove", { pool_name: "team", peer: peer.key });
+    await peer.close();
+  }
+  await box.stopBroker();
+  await box.startBroker({ repo: OLD });
+  const oldLead = await oldSession(box, "lead"), again = await oldSession(box, "invited"), still = await oldSession(box, "out");
+  check("0.2.10 invites one of two removed members again", (await oldLead.post("/pool/invite", { pool_name: "team", target_peer_id: again.id })).ok);
+  await again.close();
+  await still.close();
+  await box.stopBroker();
+  await box.startBroker({ repo: REPO });
+  await newSession(box, "invited");
+  await newSession(box, "out");
+  same("that one is a member, the other is not", members().map((row) => row.split(" ")[1]).sort().join(), [lead.id, invited.id].sort().join());
+  same("  and may join, the other may not", `${(await invited.post("/pool/join", { pool_name: "team" })).data?.already} ${(await out.post("/pool/join", { pool_name: "team" })).code}`, "true removed");
 }
 await box.close();
 finish();

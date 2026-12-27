@@ -11,7 +11,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { BROKER_TOKEN, BROKER_URL, IS_REMOTE } from "./constants.ts";
+import { BROKER_ADDRESS, BROKER_TOKEN, BROKER_URL, IS_REMOTE, localToken } from "./constants.ts";
 import type {
   BrokerResponse,
   HeartbeatRequest,
@@ -76,21 +76,23 @@ export async function ensureBroker(brokerUrl = BROKER_URL): Promise<boolean> {
 
 // --- HTTP helpers ---
 
+/** At import there may be no broker yet, and only a running one tells which token it takes. So without a token this looks again. */
+const authorization = (): Record<string, string> => {
+  const token = BROKER_TOKEN || localToken(BROKER_ADDRESS);
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 async function brokerPost<T = unknown>(path: string, body: Record<string, unknown>, brokerUrl = BROKER_URL): Promise<BrokerResponse<T>> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (BROKER_TOKEN) headers["Authorization"] = `Bearer ${BROKER_TOKEN}`;
   const res = await fetch(`${brokerUrl}${path}`, {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json", ...authorization() },
     body: JSON.stringify(body),
   });
   return await res.json() as BrokerResponse<T>;
 }
 
 async function brokerGet<T = unknown>(path: string, brokerUrl = BROKER_URL): Promise<BrokerResponse<T>> {
-  const headers: Record<string, string> = {};
-  if (BROKER_TOKEN) headers["Authorization"] = `Bearer ${BROKER_TOKEN}`;
-  const res = await fetch(`${brokerUrl}${path}`, { headers });
+  const res = await fetch(`${brokerUrl}${path}`, { headers: authorization() });
   return await res.json() as BrokerResponse<T>;
 }
 

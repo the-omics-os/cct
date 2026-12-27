@@ -49,7 +49,7 @@ export interface NewMessage {
 
 /** Stores a message for its recipients and answers their waits after the commit. Call it inside tx(). */
 export function insertMessage(message: NewMessage, recipientIds: readonly string[]): { message_id: number; seq: number } {
-  const time = messageTime();
+  const time = messageTime(message.pool_id);
   const row = get<{ message_id: number; seq: number }>(
     `INSERT INTO messages (pool_id, from_id, from_name, body, msg_type, to_id, reply_to, urgency, client_key, created_at, seq)
      VALUES (:pool_id, :from_id, :from_name, :body, :msg_type, :to_id, :reply_to, :urgency, :client_key, :time,
@@ -155,12 +155,15 @@ function replyTarget({ message_id, from_id, to_id, pool_id }: InboxMessage, me: 
   return { pool: together ? pool : null, peer: peerWithId(other) };
 }
 
-/** The text of a message, without zero characters: node reads a stored text only up to the first one. The limit is also that of old senders. */
+/**
+ * The text of a message in the form in which it is stored, so that a repeated send finds the same text. Without zero characters: node reads
+ * a stored text only up to the first one. Half of a surrogate pair becomes U+FFFD. The limit is also that of old senders.
+ */
 export function textOf(body: Body): string {
-  const text = optional(body, "body", "string")?.replaceAll("\0", ""), bytes = Buffer.byteLength(text ?? "");
-  if (!text) throw new Refused("empty", refusals.empty);
-  if (bytes > MAX_BODY_BYTES) throw new Refused("too_large", refusals.too_large(bytes));
-  return text;
+  const bytes = Buffer.from((optional(body, "body", "string") ?? "").replaceAll("\0", ""));
+  if (!bytes.length) throw new Refused("empty", refusals.empty);
+  if (bytes.length > MAX_BODY_BYTES) throw new Refused("too_large", refusals.too_large(bytes.length));
+  return bytes.toString();
 }
 
 /** Stores a message for its target. Who sends to a pool gets no copy. Call it inside tx(). */
