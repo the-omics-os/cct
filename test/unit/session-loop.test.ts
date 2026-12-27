@@ -151,10 +151,10 @@ test("the host starts nothing after a stop, and the peer goes offline", async ()
 
 // --- With the real client ---
 
-const PORT = Number(process.env.CCT_TEST_PORT_RANGE?.split("-")[0] ?? 18_900) + 49;
 /** A server between the session and the broker in memory, which can give any answer. */
 async function proxy(broker: FakeBroker) {
   let fault: ((res: ServerResponse) => void) | undefined, server: Server;
+  const port = Number(process.env.CCT_TEST_PORT ?? 18_949);
   const listen = async () => {
     server = createServer((req, res) => {
       let text = "";
@@ -169,17 +169,17 @@ async function proxy(broker: FakeBroker) {
         } catch {}
       });
     });
-    await new Promise<void>((resolve) => server.listen(PORT, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   };
   const close = () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   await listen();
-  return { listen, close, set: (next?: typeof fault) => { fault = next; server.closeAllConnections(); } };
+  return { port, listen, close, set: (next?: typeof fault) => { fault = next; server.closeAllConnections(); } };
 }
 
 test("502, 504, HTML, an empty body, a cut connection and no broker at all: the loop goes on afterwards", async () => {
   const broker = new FakeBroker(), web = await proxy(broker);
   const adapter = runtime(), files = new SessionFiles(adapter);
-  const loop = new Loop(new BrokerClient({ url: `http://127.0.0.1:${PORT}`, port: PORT, remote: true }), adapter, files), running = loop.run();
+  const loop = new Loop(new BrokerClient({ url: `http://127.0.0.1:${web.port}`, port: web.port, remote: true }), adapter, files), running = loop.run();
   const state = () => file(`${host}.${process.pid}.state`).split("|")[3];
   try {
     await until("waits", () => broker.waiting);
