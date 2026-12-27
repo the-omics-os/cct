@@ -1,0 +1,3 @@
+{
+  "loss/loss.ts": "0.2.x marks a message as read before the agent has it, so a cancelled answer or a crash loses it, and it refuses peers that are offline; must pass from the new server on"
+}

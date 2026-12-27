@@ -56,22 +56,9 @@
   "scripts": {
     "start": "tsx broker.ts",
     "typecheck": "tsc --noEmit",
-    "test": "./test/test-integration.sh",
-    "test:codex-session": "tsx test/test-codex-session.ts",
-    "test:presence": "tsx test/test-presence-notices.ts",
-    "test:dead-peer": "tsx test/test-dead-peer-retention.ts",
-    "test:codex-identity": "./test/test-codex-identity-e2e.sh",
-    "test:codex-concurrent": "./test/test-codex-concurrent-mcp-e2e.sh",
-    "test:os-identity": "./test/test-os-identity-e2e.sh",
-    "test:os-inbox": "tsx test/test-os-inbox-renderer.ts && tsx test/test-os-inbox-pump.ts && tsx test/test-os-inbox-server.ts",
-    "test:os-inbox-ui": "python3 test/test-os-inbox-ui.py",
-    "test:os-inbox-lifecycle": "python3 test/test-os-inbox-lifecycle.py --case esc && python3 test/test-os-inbox-lifecycle.py --case restart && python3 test/test-os-inbox-lifecycle.py --case compact && python3 test/test-os-inbox-lifecycle.py --case reload",
-    "test:opencode-identity": "tsx test/test-opencode-identity.ts",
-    "test:grok": "tsx test/test-grok.ts",
-    "test:os-wrapper": "tsx test/test-os-mcp-extension.ts && python3 test/test-os-adapter-installer.py",
-    "test:os-footer": "tsx test/test-os-footer.ts && tsx test/test-os-footer-broker.ts",
-    "test:status-json": "python3 test/test-status-json.py",
-    "test:os-cards": "python3 test/test-os-cct-cards-ui.py --theme light && python3 test/test-os-cct-cards-ui.py --theme dark"
+    "test": "node test/run.mjs fast",
+    "test:grok": "node test/run.mjs test/e2e/grok.test.ts",
+    "test:os-identity": "node test/run.mjs test/e2e/os-identity.test.sh"
   },
   "engines": {
     "node": ">=22.19.0"
