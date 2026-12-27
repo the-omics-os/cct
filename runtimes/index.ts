@@ -3,10 +3,10 @@ import { type Ancestor, ancestors, hostProcess } from "../session/host.ts";
 import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { grok } from "./grok.ts";
+import { os } from "./os.ts";
 import { type HostProcess, RUNTIMES, type Runtime, type RuntimeName } from "./types.ts";
 
-/** A program without an entry is still served by old-server.ts. */
-const ADAPTERS: Partial<Record<RuntimeName, (host: HostProcess) => Runtime>> = { claude, codex, grok };
+const ADAPTERS: Record<RuntimeName, (host: HostProcess) => Runtime> = { claude, codex, grok, os };
 
 const named = (name: string | undefined): RuntimeName | undefined => RUNTIMES.find((runtime) => runtime === name);
 
@@ -19,10 +19,9 @@ export function detect(env: NodeJS.ProcessEnv, above: readonly Ancestor[]): Runt
     ?? (env.CODEX_HOME ? "codex" : env.AI_AGENT === "os" ? "os" : "claude");
 }
 
-/** The adapter for this process, or the name of a program that has none. */
-export function adapter(): Runtime | RuntimeName {
-  const above = ancestors(), runtime = detect(process.env, above), create = ADAPTERS[runtime];
-  if (!create) return runtime;
+/** The adapter for this process. */
+export function adapter(): Runtime {
+  const above = ancestors(), runtime = detect(process.env, above);
   const host = above.find(({ name }) => name === runtime) ?? above[0];
-  return create(hostProcess(host?.pid ?? process.ppid, host?.tty ?? ""));
+  return ADAPTERS[runtime](hostProcess(host?.pid ?? process.ppid, host?.tty ?? ""));
 }

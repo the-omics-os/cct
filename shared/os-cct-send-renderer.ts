@@ -3,7 +3,7 @@
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 
-type Send = { to: string; message: string };
+type Send = { to: string; message: string; reply_to?: number };
 type Theme = {
   fg(color: "text", text: string): string;
   bg(color: "customMessageBg", text: string): string;
@@ -14,9 +14,11 @@ type RenderableTool = { name?: unknown; renderCall?: Renderer; renderResult?: Re
 const empty: Component = { render: () => [], invalidate() {} };
 
 function sendArgs(args: any): Send | undefined {
-  if (args?.action !== "send" || typeof args.to !== "string" || !args.to.trim() ||
-      typeof args.message !== "string" || !args.message.trim()) return undefined;
-  return { to: args.to, message: args.message };
+  if (args?.action !== "send" || typeof args.message !== "string" || !args.message.trim()) return undefined;
+  const { to = "", message, reply_to } = args, reply = Number.isSafeInteger(reply_to);
+  // Without a destination the message goes to the sender of the one that it answers.
+  if (typeof to !== "string" || !to.trim() && !reply) return undefined;
+  return { to, message, ...(reply ? { reply_to } : {}) };
 }
 
 function terminalText(text: string): string {
@@ -25,7 +27,7 @@ function terminalText(text: string): string {
 }
 
 function card(send: Send, status: string, theme: Theme, extra = ""): Text {
-  const text = terminalText(`CCT → ${send.to}\n${send.message}\n${status}${extra ? `\n${extra}` : ""}`);
+  const text = terminalText(`CCT → ${send.to.trim() ? send.to : `reply to #${send.reply_to}`}\n${send.message}\n${status}${extra ? `\n${extra}` : ""}`);
   // Explicit foreground + matching background on every wrapped/padded line,
   // just like the incoming card. Never truncate the user's outgoing body.
   return new Text(theme.fg("text", text), 0, 0, line => theme.bg("customMessageBg", line));
@@ -36,6 +38,18 @@ function jsonish(value: unknown): string {
   catch { return "[unserializable result]"; }
 }
 
+// The answer of a server since 0.3.0: one sentence that names the message and who gets it, then at most what the sender should know.
+const SENT = /^(Your CCT ID changed [^\n]*\n)?Sent #[1-9]\d* to [^\n]+?\.(?= (?:Idle members (?:read it|are started)|Offline: |No wake-up is ready for |The broker is older: )|$)([^\n]*)$/;
+
+/** What follows the exact confirmation of the server, null without one. */
+function confirmed(send: Send, text: string): string | null {
+  const sent = SENT.exec(text);
+  if (sent) return (sent[1] ?? "") + sent[2].trim();
+  const expected = confirmation(send, text), suffix = expected && text.startsWith(expected) ? text.slice(expected.length) : null;
+  return suffix === "" || suffix?.startsWith("\n\n⚠️ WARNING:") ? suffix.trim() : null;
+}
+
+/** Servers before 0.3.0. */
 function confirmation(send: Send, text: string): string {
   if (!send.to.startsWith("@")) return `DM sent to "${send.to}".`;
   const target = send.to.slice(1), slash = target.indexOf("/");
@@ -55,15 +69,11 @@ function resultCard(send: Send, result: any, theme: Theme, context?: Context): T
   const failed = context?.isError === true || result?.isError === true || Boolean(error) ||
     /^(?:Error:|Failed to send:)/.test(text);
   // Only the pinned adapter's direct CCT result, with the server's exact
-  // confirmation (and optional offline warning), proves a send. It never
+  // confirmation (and optional notes about the recipients), proves a send. It never
   // proves receipt/reading, and a proxy/script/unknown mode is not direct.
   const direct = result?.details?.server === "cct" && result?.details?.tool === "cct" && result?.details?.mode === undefined;
-  const expected = confirmation(send, text);
-  const suffix = expected && text.startsWith(expected) ? text.slice(expected.length) : null;
-  if (!failed && direct && content.length === 1 && textBlocks.length === 1 && suffix !== null &&
-      (suffix === "" || suffix.startsWith("\n\n⚠️ WARNING:"))) {
-    return card(send, "✓ Sent", theme, suffix.trim());
-  }
+  const extra = confirmed(send, text);
+  if (!failed && direct && content.length === 1 && textBlocks.length === 1 && extra !== null) return card(send, "✓ Sent", theme, extra);
   const output = Array.isArray(result?.content) ? content.map(block => {
     if (block?.type === "text" && typeof block.text === "string") return block.text;
     if (block?.type === "image") return `[image: ${block.mimeType}]`;

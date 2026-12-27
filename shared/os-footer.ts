@@ -83,9 +83,9 @@ function identityText(identity: FooterIdentity): string {
  * Exactly one identity segment, first. Each unread pool is its own `|` segment; no
  * pool is hidden or merged. A `|` inside a pool name is shown as `¦`. Counts appear
  * only for fresh flags with non-zero entries. `state` is a short exceptional label,
- * never verbose text.
+ * never verbose text. Notices are not in the flag, so the caller passes their number.
  */
-export function renderFooter(identity: FooterIdentity, unread: FooterUnread, state = ""): string {
+export function renderFooter(identity: FooterIdentity, unread: FooterUnread, state = "", notices = 0): string {
   const parts = [identityText(identity)];
   if (identity.kind === "peer") {
     if (unread.kind === "stale") parts.push("flags stale");
@@ -96,6 +96,7 @@ export function renderFooter(identity: FooterIdentity, unread: FooterUnread, sta
         if (pool.count > 0) parts.push(`@${poolLabel(pool.name)}(${pool.count})`);
       }
     }
+    if (notices > 0) parts.push(`notices(${notices})`);
   }
   if (state) parts.push(state);
   return parts.join(" | ");
