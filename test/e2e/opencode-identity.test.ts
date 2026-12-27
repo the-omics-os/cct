@@ -13,6 +13,7 @@
 //   5. heartbeat-404 convergence (R8): marking the row dead makes the next
 //      heartbeat re-register the same session_key -> same id (revive, not fork).
 //   6. CCT_PEER_NAME explicit name honored.
+//   7. A strict broker that starts after the plugin: the plugin gets in.
 //
 // Usage: node test/run.mjs test/e2e/opencode-identity.test.ts   (parent; spawns children)
 
@@ -22,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { freePort } from "../harness/env.ts";
+import { sandbox } from "../harness/sandbox.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -382,6 +384,24 @@ async function main(): Promise<void> {
   D3handle.send("dispose");
   await D3handle.waitEvent("disposed");
   D3handle.send("exit");
+
+  // 8. The broker of a new installation is strict, and opencode may be the first program after a reboot
+  console.log("\n=== Strict broker that starts later ===");
+  const box = await sandbox();
+  const D4 = mkd("d4");
+  const E = spawnChild(D4, { CCT_DIR: box.dir, CCT_PORT: box.env.CCT_PORT, CCT_BROKER: box.url });
+  await E.waitEvent("ready");
+  E.send("start");
+  check("child E started without a broker", (await E.waitEvent("started")) !== null);
+  await new Promise((r) => setTimeout(r, 400));
+  await box.startBroker();
+  check("the broker is strict", (await box.post("/health", {}, { method: "GET" })).data.auth === "strict");
+  await waitFor("the plugin registers at its next heartbeat", async () =>
+    (await box.post("/peer/list", { peer_id: "cli" })).data.peers.some((p: { cwd: string }) => p.cwd === D4), 4000);
+  E.send("dispose");
+  await E.waitEvent("disposed");
+  E.send("exit");
+  await box.close();
 
   // cleanup children A/B
   A.send("exit");

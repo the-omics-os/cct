@@ -89,12 +89,12 @@ export function localToken({ port, remote }: BrokerAddress): string {
 }
 
 const config = readConfig();
-const address = brokerAddress(process.env, config);
+export const BROKER_ADDRESS = brokerAddress(process.env, config);
 
-export const BROKER_URL = address.url;
-export const IS_REMOTE = address.remote;
+export const BROKER_URL = BROKER_ADDRESS.url;
+export const IS_REMOTE = BROKER_ADDRESS.remote;
 /** Only for clients of 0.2.x and the opencode plugin, which read it once at import. A broker must not demand it. */
-export const BROKER_TOKEN = (process.env.CCT_TOKEN ?? config.token) || localToken(address);
+export const BROKER_TOKEN = (process.env.CCT_TOKEN ?? config.token) || localToken(BROKER_ADDRESS);
 
 export const POLL_INTERVAL_MS = 2000;
 export const HEARTBEAT_INTERVAL_MS = 15000;
