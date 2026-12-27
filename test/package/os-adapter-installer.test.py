@@ -341,6 +341,18 @@ try:
     write_json(f.settings_path, f.settings)
     f.no_mutations(error="no matching")
     f.no_mutations("uninstall", "no matching")
+    # Entries of another release, which may be deleted by now, are replaced and removed like our own.
+    f = Fixture("other-release")
+    f.cli("install")
+    other = f.settings_path.read_text().replace(str(REPO), "/gone/lib/node_modules/@omicsos/cct")
+    f.settings_path.write_text(other)
+    f.cli("install")
+    extensions = json.loads(f.settings_path.read_text())["extensions"]
+    check(extensions.count(BODY) == 1 and extensions.count(WRAPPER) == 1 and "/gone/" not in json.dumps(extensions), "Update kept the other release")
+    f.settings_path.write_text(other)
+    f.cli("uninstall")
+    check(json.loads(f.settings_path.read_text())["extensions"] == [f.unrelated[0], f.entry, *f.unrelated[1:]], "Entries of the other release remain")
+    check(not f.state_path.exists() and "cct" not in json.loads(f.mcp_path.read_text())["mcpServers"], "State or server remain")
     f = Fixture("conflicting-state")
     write_json(f.state_path, {**f.state(), "adapterEntry": f.package.as_uri()})
     f.no_mutations(error="conflicts")

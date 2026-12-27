@@ -1,6 +1,6 @@
 // The published package, from a tarball: its files, the sh launcher and the built programs without node_modules.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { freePort, REPO, until } from "../harness/env.ts";
@@ -33,6 +33,19 @@ try {
   check("and answers the built command line", r.status === 0 && r.stdout.includes("=== CCT Broker Status ==="), r.stdout + r.stderr);
   r = run(["kill"]);
   check("kill recognises a built broker", r.status === 0 && r.stdout.includes("Killed broker"), r.stdout + r.stderr);
+
+  // Configurations of 0.2.x name the sources, which plain node refuses to run below node_modules.
+  const lib = join(work, "lib/node_modules/@omicsos");
+  mkdirSync(lib, { recursive: true });
+  renameSync(root, join(lib, "cct"));
+  symlinkSync(join(REPO, "node_modules"), join(work, "lib/node_modules/@omicsos/node_modules"));
+  const source = (...args: string[]) => spawnSync(process.execPath, [join(REPO, "node_modules/tsx/dist/cli.mjs"), join(lib, "cct/cli.ts"), ...args], { env: b.env, encoding: "utf8", timeout: 20_000 });
+  r = source("start");
+  check("the sources start through tsx, and start the source of the broker", r.status === 0 && r.stdout.includes("Broker started")
+    && spawnSync("pgrep", ["-f", join(lib, "cct/broker.ts")], { encoding: "utf8" }).stdout.trim() !== "", r.stdout + r.stderr);
+  r = source("kill");
+  check("and kill recognises it", r.status === 0 && r.stdout.includes("Killed broker"), r.stdout + r.stderr);
+  renameSync(join(lib, "cct"), root);
 
   // `cct wait` must be bash under the started PID, with no node on the way.
   writeFileSync(at("wait.sh"), 'echo "$$ $*"\n');

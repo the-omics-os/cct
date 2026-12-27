@@ -208,6 +208,8 @@ try {
     && (lstatSync(h.at(".cct/config.json")).mode & 0o777) === 0o600 && (lstatSync(h.at(".cct")).mode & 0o777) === 0o700, r.all + warned.all);
   r = cli(a, ["config"], h.env);
   check("config show names the mode", r.out.includes("Mode: remote") && !r.out.includes("k".repeat(20)), r.all);
+  r = cli(a, ["config", "set", "token", "secret"], h.env);
+  check("a short token is not shown at all", r.out.includes("Set token = ...") && !r.all.includes("secr"), r.all);
   cli(a, ["config", "set", "strict", "on"], h.env);
   r = cli(a, ["kill"], h.env);
   check("kill refuses when the broker is elsewhere", h.json(".cct/config.json").strict === true && r.code === 1 && r.err.includes("another machine"), r.all);

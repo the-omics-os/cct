@@ -1,7 +1,7 @@
 // Every write to a configuration file, and the rule that says which entries are ours.
 import {
   closeSync, copyFileSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
-  realpathSync, renameSync, statSync, unlinkSync, writeFileSync, chmodSync, existsSync,
+  realpathSync, renameSync, statSync, unlinkSync, writeFileSync, chmodSync, chownSync, existsSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -89,7 +89,8 @@ export function apply(planned: Planned, { beforeRename }: { beforeRename?: () =>
     const temporary = `${target}.cct-tmp-${process.pid}`;
     try {
       if (after !== null) {
-        const fileMode = mode ?? (before === null ? 0o600 : statSync(target).mode & 0o777);
+        const present = before === null ? undefined : statSync(target);
+        const fileMode = mode ?? (present ? present.mode & 0o777 : 0o600);
         const file = openSync(temporary, "w", fileMode);
         try {
           writeFileSync(file, after); // writeSync may stop halfway on a full disk without an error
@@ -98,6 +99,8 @@ export function apply(planned: Planned, { beforeRename }: { beforeRename?: () =>
           closeSync(file);
         }
         chmodSync(temporary, fileMode); // the umask applies to open
+        // On macOS "sudo cct install" edits the files of the user, who must stay their owner.
+        if (present && process.getuid?.() === 0) chownSync(temporary, present.uid, present.gid);
       }
       beforeRename?.();
       const current = readText(target);
