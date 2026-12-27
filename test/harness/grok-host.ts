@@ -47,7 +47,8 @@ export class Grok extends HookRunner {
     const old = join(this.dir, "monitor-grok.sh");
     const command = existsSync(old) && !existsSync(join(this.agent.env.CCT_DIR, "sessions")) ? `bash "${old}" ${this.agent.id}` : `bash "${this.dir}/wait.sh" --follow`;
     let rest = "";
-    this.monitor = this.agent.run(["/bin/sh", "-c", command], { output: (name, text) => {
+    // bash as in HookRunner: ending the run has to reach the monitor.
+    this.monitor = this.agent.run(["/bin/bash", "-c", command], { output: (name, text) => {
       if (name !== "stdout") return;
       const lines = (rest + text).split("\n");
       rest = lines.pop()!;

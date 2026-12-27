@@ -1,0 +1,44 @@
+# Tests on GitHub's own runners. No gate: releases are checked before a push. It reads the code, publishes nothing and uses no secret.
+# Never a larger or self-hosted runner: with these time limits a run costs under 1 USD, also in a private repository
+# (two Linux jobs of at most 15 minutes and one macOS job of at most 9).
+name: test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: "22.19", minutes: 15 }
+          - { os: ubuntu-latest, node: "24", minutes: 15 }
+          - { os: macos-latest, node: "22.19", minutes: 9 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.minutes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # Tests run old versions out of the history.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --no-audit --no-fund
+      # Exit 2: a test was skipped, for example a time limit on a busy runner. It is shown and does not fail the run.
+      - run: |
+          node test/run.mjs fast e2e package || {
+            code=$?
+            [ "$code" = 2 ] || exit "$code"
+            echo "::warning::some tests were skipped"
+          }
+        shell: bash
