@@ -55,7 +55,7 @@ try {
     r = run("kill", "--force");
     check(`kill spares ${name}`, r.code === 1 && r.err.includes("which is not a CCT broker") && alive(other.pid!), r.all);
     if (how === "silent") {
-      rmSync(join(dir, "stub-starts"), { force: true });
+      for (const name of ["stub-starts", "broker.stopped"]) rmSync(join(dir, name), { force: true });
       const s = session("console.log(await b.reviveBroker());");
       check("a running session starts no broker after a timeout", s.stdout.trim() === "false" && !existsSync(join(dir, "stub-starts")), s.stdout + s.stderr);
     }
