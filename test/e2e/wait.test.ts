@@ -33,7 +33,13 @@ class Case {
   /** A run of `--hook` that should end by itself. */
   async ends(event: string, more: object = {}, env = {}): Promise<string> {
     const run = this.start(["--hook"], JSON.stringify(this.input(event, more)), { env });
-    return await Promise.race([run.done.then(out), sleep(3_000).then(() => (run.end(), "it waits"))]);
+    return this.end(run, 3_000);
+  }
+  /** How a run ended. One that should have ended long ago is stopped, so that a broken rule shows as such and not as a time limit. */
+  async end(run: Run, ms = 9_000): Promise<string> {
+    const how = await this.after(run, ms);
+    if (how === "waits") run.end();
+    return how;
   }
   /** `waits`, or how it ended within this time. */
   async after(run: Run, ms: number): Promise<string> { return Promise.race([run.done.then(out), sleep(ms).then(() => "waits")]); }
@@ -47,7 +53,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.same("one waiter file with its PID, one fifo, both private", `${t.files.text("waiter") === String(w.pid)} ${t.files.fifos} ${t.files.mode("waiter")} ${t.files.mode(`${w.pid}.fifo`)}`, `true ${t.a.pid}.${w.pid}.fifo 600 600`);
     const began = performance.now();
     t.files.deliver({ id: 7 });
-    t.same("ends with 2 and the line on stderr", out(await w.done), wake(7));
+    t.same("ends with 2 and the line on stderr", await t.end(w), wake(7));
     const ms = performance.now() - began;
     check(`${t.name}: within 1 to 3 s, though nobody looks for 5 s`, ms >= 900 && ms < 3_000, `${ms} ms`);
     t.same("noted, fifo gone, waiter file stays", `${t.files.text("told")} ${t.files.fifos.length} ${existsSync(t.files.path("waiter"))}`, "7 0 true");
@@ -62,17 +68,17 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 8, notice: true });
     t.same("a notice wakes nobody and refuses nothing", `${await t.hook("PreToolUse")} ${await t.after(w, 1_800)}`, "pass waits");
     t.files.deliver({ id: 9, pool: "billing", urgency: "now" });
-    t.same("a newer message wakes, with the unread mail in the label", out(await w.done), wake(9, "DM:1,billing:1"));
+    t.same("a newer message wakes, with the unread mail in the label", await t.end(w), wake(9, "DM:1,billing:1"));
     const v = await t.waiter();
     t.same("the next Stop with this mail still unread: silent", await t.after(v, 2_500), "waits");
     t.files.deliver({ id: 10 });
-    t.same("then a newer one", out(await v.done), wake(10, "DM:2,billing:1"));
+    t.same("then a newer one", await t.end(v), wake(10, "DM:2,billing:1"));
   }],
 
   ["a burst", async (t) => {
     const w = await t.waiter();
     for (let id = 1; id <= 8; id++) { t.files.deliver({ id, pool: `pool-${id}`, urgency: "now" }); await sleep(60); }
-    t.same("one wake for all, at most 5 names", out(await w.done), wake(8, "pool-1:1,pool-2:1,pool-3:1,pool-4:1,pool-5:1,+3"));
+    t.same("one wake for all, at most 5 names", await t.end(w), wake(8, "pool-1:1,pool-2:1,pool-3:1,pool-4:1,pool-5:1,+3"));
     t.same("noted as one", t.files.text("told"), "8");
   }],
 
@@ -83,7 +89,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.read();
     t.same("no wake", await t.after(w, 1_800), "waits");
     t.files.comeBack({ id: 7 });
-    t.same("a cancelled check: the message comes back and wakes", out(await w.done), wake(7));
+    t.same("a cancelled check: the message comes back and wakes", await t.end(w), wake(7));
   }],
 
   ["Esc", async (t) => {
@@ -96,7 +102,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.same("the user writes: told in the prompt", await t.hook("UserPromptSubmit", { prompt: "go on" }), "note: CCT: 1 unread message(s) (DM:1). Read them with cct_check_messages first.");
     t.same("and not again by the waiter", await t.after(w, 1_800), "waits");
     t.files.deliver({ id: 8 });
-    t.same("the next message wakes", out(await w.done), wake(8, "DM:2"));
+    t.same("the next message wakes", await t.end(w), wake(8, "DM:2"));
     const v = await t.waiter();
     t.files.deliver({ id: 9 });
     await sleep(300);
@@ -111,12 +117,12 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     await w.done;
     for (const [n, seconds] of [[1, 2], [2, 3], [3, 4]]) {
       const v = await t.waiter("StopFailure", {}, env);
-      t.same(`time ${n}: the same message again after ${seconds} s, not before`, `${await t.after(v, seconds * 1_000 - 600)} ${t.files.text("again")} ${out(await v.done)}`, `waits 7|${n} ${wake(7)}`);
+      t.same(`time ${n}: the same message again after ${seconds} s, not before`, `${await t.after(v, seconds * 1_000 - 600)} ${t.files.text("again")} ${await t.end(v)}`, `waits 7|${n} ${wake(7)}`);
     }
     const v = await t.waiter("StopFailure", {}, env);
     t.same("after the third time never again", `${await t.after(v, 5_500)} ${t.files.text("again")}`, "waits 7|4");
     t.files.deliver({ id: 8 });
-    t.same("a newer message wakes at once", out(await v.done), wake(8, "DM:2"));
+    t.same("a newer message wakes at once", await t.end(v), wake(8, "DM:2"));
     const u = await t.waiter("StopFailure", {}, env);
     t.same("counted from 1 again", t.files.text("again"), "8|1");
     t.same("the user writes: told in the prompt", `${(await t.hook("UserPromptSubmit", { prompt: "go" })).slice(0, 14)}|${t.files.text("again")}`, "note: CCT: 2 u|");
@@ -129,7 +135,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.write("told", "7\n");
     const w = await t.waiter("Stop", {}, env);
     t.same("the second one leaves", await t.ends("StopFailure", {}, env), QUIET);
-    t.same("and the first repeats the message", out(await w.done), wake(7));
+    t.same("and the first repeats the message", await t.end(w), wake(7));
     const v = await t.waiter("Stop", {}, env);
     t.same("a turn that ends well: no repetition", `${await t.after(v, 2_500)}|${t.files.text("again")}`, "waits|");
     t.files.read();
@@ -141,7 +147,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     const all = [0, 1, 2].map(() => t.start(["--hook"], JSON.stringify(t.input("Stop"))));
     await until("two leave", () => all.filter((w) => w.ended).length === 2, 5_000);
     t.files.deliver({ id: 7 });
-    t.same("one wakes, the others are silent", (await Promise.all(all.map(async (w) => out(await w.done)))).sort().join("\n"), [QUIET, QUIET, wake(7)].join("\n"));
+    t.same("one wakes, the others are silent", (await Promise.all(all.map(async (w) => await t.end(w)))).sort().join("\n"), [QUIET, QUIET, wake(7)].join("\n"));
     t.same("no fifo is left", t.files.fifos.length, 0);
   }],
 
@@ -177,7 +183,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.same("  the server is not registered yet", await t.after(w, 1_300), "waits");
     Object.assign(t.files, { peer: "abcd1234", wake: "1" });
     t.files.deliver({ id: 7 });
-    t.same("  it comes with waiting mail", out(await w.done), wake(7));
+    t.same("  it comes with waiting mail", await t.end(w), wake(7));
     for (const source of ["startup", "resume", "fork"]) {
       t.files.write("hold", "esc\n");
       const run = source === "resume" ? await t.waiter("SessionStart", { source }) : null;
@@ -194,10 +200,10 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     const w = await t.waiter();
     t.same("no second waiter, the new session is noted", `${await t.ends("SessionStart", { source: "clear", session_id: "s2" })} ${t.files.text("session")} ${w.ended}`, `${QUIET} s2|clear false`);
     t.files.deliver({ id: 7 });
-    t.same("the first one wakes the new conversation", out(await w.done), wake(7));
+    t.same("the first one wakes the new conversation", await t.end(w), wake(7));
     await t.hook("Interrupt");
     const v = await t.waiter("SessionStart", { source: "clear", session_id: "s3" });
-    t.same("Esc in a wake turn, then /clear: this one waits, and tells the new conversation what is unread", out(await v.done), wake(7));
+    t.same("Esc in a wake turn, then /clear: this one waits, and tells the new conversation what is unread", await t.end(v), wake(7));
   }],
 
   ["compaction", async (t) => {
@@ -214,20 +220,20 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.same("the waiter stays for the next one", await t.after(w, 1_500), "waits");
     t.files.server = process.ppid;
     t.files.deliver({ id: 7 });
-    t.same("which it follows", out(await w.done), wake(7));
+    t.same("which it follows", await t.end(w), wake(7));
     const v = await t.waiter("Stop", {}, { CCT_WAIT_GRACE: "2" });
     t.files.end();
-    t.same("none comes: a silent end, and the waiter file is gone", `${out(await v.done)} ${t.files.text("waiter")}`, `${QUIET} undefined`);
+    t.same("none comes: a silent end, and the waiter file is gone", `${await t.end(v)} ${t.files.text("waiter")}`, `${QUIET} undefined`);
     t.same("Stop without a state file, a server of 0.2.x", `${await t.ends("Stop")} ${await t.ends("StopFailure")} ${t.files.text("waiter")}`, `${QUIET} ${QUIET} undefined`);
   }],
 
   ["the end of a waiter", async (t) => {
     const w = await t.waiter("Stop", {}, { CCT_WAIT_LIMIT: "2" });
-    t.same("its own limit: silent, and the waiter file is gone", `${out(await w.done)} ${t.files.text("waiter")} ${t.files.fifos.length}`, `${QUIET} undefined 0`);
+    t.same("its own limit: silent, and the waiter file is gone", `${await t.end(w)} ${t.files.text("waiter")} ${t.files.fifos.length}`, `${QUIET} undefined 0`);
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
       const v = await t.waiter("Stop", {}, { CCT_WAIT_TICK: "5" }), began = performance.now();
       v.end(signal);
-      t.same(`${signal}: 0, at once, no fifo`, `${out(await v.done)} ${performance.now() - began < 2_000} ${t.files.fifos.length}`, `${QUIET} true 0`);
+      t.same(`${signal}: 0, at once, no fifo`, `${await t.end(v)} ${performance.now() - began < 2_000} ${t.files.fifos.length}`, `${QUIET} true 0`);
     }
   }],
   ["SIGKILL of the agent program", async (t) => {
@@ -245,29 +251,29 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
 
   ["cct wait", async (t) => {
     const short = "cct_check_messages", w = await t.waiter();
-    t.same("--max without a message, beside the waiter: 3", out(await t.start(["--max", "2"], "").done), "3|CCT: no message within 2 s.|");
+    t.same("--max without a message, beside the waiter: 3", await t.end(t.start(["--max", "2"], "")), "3|CCT: no message within 2 s.|");
     const p = t.start(["--max", "09"], "");
     await sleep(500);
     t.files.deliver({ id: 7, urgency: "next" });
-    t.same("ends at a message, also with urgency next: 0, the line on stdout", out(await p.done), `0|${line(7, short)}|`);
+    t.same("ends at a message, also with urgency next: 0, the line on stdout", await t.end(p), `0|${line(7, short)}|`);
     t.same("the waiter still waits, the tool hook is silent", `${await t.hook("PreToolUse")} ${w.ended}`, "pass false");
-    t.same("a message that waits already: at once, also without --max", out(await t.start([], "").done), `0|${line(7, short)}|`);
+    t.same("a message that waits already: at once, also without --max", await t.end(t.start([], "")), `0|${line(7, short)}|`);
     t.files.read();
-    t.same("--max 0", out(await t.start(["--max", "0"], "").done), "3|CCT: no message within 0 s.|");
+    t.same("--max 0", await t.end(t.start(["--max", "0"], "")), "3|CCT: no message within 0 s.|");
     const q = t.start(["--max", "9"], "");
     await sleep(400);
     t.files.deliver({ id: 10 });
     await sleep(400);
     t.files.deliver({ id: 11 });
-    t.same("a burst: one line", out(await q.done), `0|${line(11, short, "DM:2")}|`);
+    t.same("a burst: one line", await t.end(q), `0|${line(11, short, "DM:2")}|`);
     t.same("  and the waiter of the last Stop stays silent", await t.after(w, 2_500), "waits");
-    for (const args of [["--foo"], ["--max"], ["--max", "x"], ["7"], ["--follow"]]) t.same(`${args.join(" ")}: 64`, out(await t.start(args, "").done), USAGE);
+    for (const args of [["--foo"], ["--max"], ["--max", "x"], ["7"], ["--follow"]]) t.same(`${args.join(" ")}: 64`, await t.end(t.start(args, "")), USAGE);
     t.files.read();
     const before = t.files.fifos.length, g = t.start([], "", { env: { CCT_WAIT_GRACE: "2" } });
     await until("it waits", () => t.files.fifos.length > before);
     t.files.end();
-    t.same("the server goes: 1", out(await g.done), "1|CCT: the CCT server of this session is gone. Messages arrive again after it is reconnected.|");
-    t.same("no session: 1", out(await t.start([], "").done), '1|CCT: this shell belongs to no CCT session. Call cct with action "status", then try again.|');
+    t.same("the server goes: 1", await t.end(g), "1|CCT: the CCT server of this session is gone. Messages arrive again after it is reconnected.|");
+    t.same("no session: 1", await t.end(t.start([], "")), '1|CCT: this shell belongs to no CCT session. Call cct with action "status", then try again.|');
     const half = join(box.root, "half");
     mkdirSync(half, { recursive: true });
     copyFileSync(join(REPO, "wait.sh"), join(half, "wait.sh"));
@@ -284,7 +290,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     let text = "";
     const w = t.a.agent.run([t.shell, join(REPO, "wait.sh"), "--follow"], { env: { CCT_WAIT_TICK: "1" }, output: (name, more) => { if (name === "stdout") text += more; } });
     await until("it waits", () => t.files.fifos.length);
-    t.same("a second one leaves", out(await t.start(["--follow"], "").done), "0|CCT: a monitor already runs.|");
+    t.same("a second one leaves", await t.end(t.start(["--follow"], "")), "0|CCT: a monitor already runs.|");
     t.files.deliver({ id: 7 });
     await until("the first line", () => text.includes("#7"), 5_000);
     t.files.deliver({ id: 8, urgency: "next" }, { id: 9 });
@@ -294,7 +300,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     await t.stop(w);
     t.files.wake = "-";
     t.files.publish();
-    t.same("a one-shot run needs none", out(await t.start(["--follow"], "").done), "0|CCT: this run needs no monitor.|");
+    t.same("a one-shot run needs none", await t.end(t.start(["--follow"], "")), "0|CCT: this run needs no monitor.|");
   }, { runtime: "grok" }],
 
   ["a full disk", async (t) => {
@@ -306,7 +312,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     }
     t.same("cct wait still answers", out(await full(t.a.agent, "wait.sh", {}, { shell: t.shell, args: ["--max", "3"], env: { CCT_WAIT_TICK: "1" } })), `0|${line(7, "cct_check_messages")}|`);
     const w = await t.waiter();
-    t.same("then space again", out(await w.done), wake(7));
+    t.same("then space again", await t.end(w), wake(7));
   }],
 
   ["no fifo", async (t) => {
@@ -319,7 +325,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.same("it runs without one", `${p.ended} ${t.files.fifos.length}`, "false 0");
     t.files.deliver({ id: 7 });
     const began = performance.now();
-    t.same("and answers", `${out(await p.done)} ${performance.now() - began < 4_000}`, `0|${line(7, "cct_check_messages")}| true`);
+    t.same("and answers", `${await t.end(p)} ${performance.now() - began < 4_000}`, `0|${line(7, "cct_check_messages")}| true`);
   }],
 
   ["the script is replaced", async (t) => {
@@ -331,7 +337,7 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     writeFileSync(join(dir, "wait.sh"), readFileSync(join(dir, "wait.sh"), "utf8").replace(/./g, "x"));
     unlinkSync(join(dir, "hook-common.sh"));
     t.files.deliver({ id: 7 });
-    t.same("while a waiter runs", out(await w.done), wake(7));
+    t.same("while a waiter runs", await t.end(w), wake(7));
     rmSync(dir, { recursive: true });
   }],
 ];
