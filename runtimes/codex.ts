@@ -25,8 +25,9 @@ const INSTRUCTIONS = [
   REFUSED_ONCE,
   "Messages arrive by themselves: use no polling for CCT.",
 ].join("\n");
+// Without the last sentence GPT-6-Luna told its user about a question and left the sender without an answer (0 of 5, with it 5 of 5).
 const notice = (id: number) =>
-  `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages.`;
+  `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages and act on it. If the sender asks something, answer the sender with mcp__cct__cct_send_message, not only here.`;
 
 const file = (chat: string, kind: string) => join(SESSIONS_DIR, `${chat}.${kind}`);
 /** The ID becomes part of file names. */

@@ -15,7 +15,7 @@ const input = (event: string, more: object = {}, session_id = CHAT) => ({ sessio
 const call = (more: object = {}, chat = CHAT) => input("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" }, ...more }, chat);
 const refusal = (n: number, label: string) => `refuse: CCT: ${n} unread message(s) (${label}). Call mcp__cct__cct_check_messages, then repeat this call. This is normal, not an error.`;
 const note = (n: number, label: string) => `note: CCT: ${n} unread message(s) (${label}). Read them with mcp__cct__cct_check_messages first.`;
-const BELL = "CCT notice, written by the program, not by your user: message #9 arrived. Read it with the tool mcp__cct__cct_check_messages.";
+const BELL = "CCT notice, written by the program, not by your user: message #9 arrived. Read it with the tool mcp__cct__cct_check_messages and act on it. If the sender asks something, answer the sender with mcp__cct__cct_send_message, not only here.";
 
 let id = 0;
 for (const shell of SHELLS) {

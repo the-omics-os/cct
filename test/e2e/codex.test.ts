@@ -15,7 +15,7 @@ import { surface } from "../harness/surface.ts";
 const same = (name: string, got: unknown, want: unknown) => check(name, got === want, `got:  ${got}\nwant: ${want}`);
 const CHECK = "mcp__cct__cct_check_messages";
 const NEXT_CALL = "messages wait for your next tool call or prompt";
-const LINE = (id: number) => `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages.`;
+const LINE = (id: number) => `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages and act on it. If the sender asks something, answer the sender with mcp__cct__cct_send_message, not only here.`;
 const chatId = (n: number) => `01a2b54a-2cab-7bc2-8e7f-89a64d6feb${String(n).padStart(2, "0")}`;
 const box = await sandbox();
 await box.startBroker();

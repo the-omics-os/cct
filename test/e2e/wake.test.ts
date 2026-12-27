@@ -200,7 +200,7 @@ const cases: Record<string, () => Promise<void>> = {
     agent.alive = true;   // The simulator starts queued turns only for a chat with a server.
     files.publish();
     // What the session server does with the marks: it rings only while the chat is idle and no bell is open.
-    const ring = async (id: number) => { files.write("bell", `${id}\n`); await agent.run(["codex", "queue", "--thread", chat, "--message", `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages.`]).done; files.write("told", `${id}\n`); };
+    const ring = async (id: number) => { files.write("bell", `${id}\n`); await agent.run(["codex", "queue", "--thread", chat, "--message", `CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages and act on it. If the sender asks something, answer the sender with mcp__cct__cct_send_message, not only here.`]).done; files.write("told", `${id}\n`); };
     await a.prompt("work");
     same("busy at a prompt", files.text("turn"), "busy");
     files.deliver({ id: 1 });

@@ -219,7 +219,7 @@ function program(script: string): void {
 // Without the folders in which a real Codex could be.
 process.env.PATH = [bin, "/usr/bin", "/bin", "/usr/sbin"].join(delimiter);
 const bell = () => file(`${A}.bell`), told = () => file(`${A}.told`);
-const line = (id: number) => `queue|--thread|${A}|--message|CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages.|`;
+const line = (id: number) => `queue|--thread|${A}|--message|CCT notice, written by the program, not by your user: message #${id} arrived. Read it with the tool mcp__cct__cct_check_messages and act on it. If the sender asks something, answer the sender with mcp__cct__cct_send_message, not only here.|`;
 const mail = (wakeId: number, blockId = wakeId) => ({ items: [], unread: { total: 1, by_pool: [] }, notices: 0, pools: 0, blockId, wakeId });
 type Self = ReturnType<typeof start>;
 const ready = () => { const self = start(); self.onCall!({ sessionId: A }, "cct"); self.chat(); return self; };
