@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { alive, freePort, REPO, until } from "../harness/env.ts";
 import { box, cli, LOADER, packageCopy, scratch } from "./copy.ts";
+import { VERSION } from "../../shared/version.ts";
 
 const work = scratch("life");
 const repo = packageCopy(join(work, "cct"));
@@ -169,7 +170,7 @@ try {
   run("kill");
 
   // --- the command line against protocol 2 ---
-  stub({});
+  stub({ version: "9.9.9" });
   run("start");
   writeFileSync(join(dir, "config.json"), "{}");
   r = run("send", "ann", "hello", "there");
@@ -182,9 +183,9 @@ try {
   check("pool create and invite use the calls of protocol 2", r.out.includes("Created @demo.") && invite.out.includes("Added to @demo: ann/aaaaaaaa."), r.all + invite.all);
   r = run("status");
   check("status lists peers and pools", r.code === 0 && r.out.includes("ann (aaaaaaaa)") && r.out.includes("demo — (no purpose) — members: ann")
-    && r.out.includes("CCT: this session runs 0.2.10, the broker runs 0.3.0."), r.all);
+    && r.out.includes(`CCT: this session runs ${VERSION}, the broker runs 9.9.9.`), r.all);
   const status = JSON.parse(run("status", "--json").out);
-  check("status --json adds version, protocol and old sessions", status.schema === 1 && status.broker.version === "0.3.0" && status.broker.protocol === 2 && status.broker.sessions_old === 0, JSON.stringify(status.broker));
+  check("status --json adds version, protocol and old sessions", status.schema === 1 && status.broker.version === "9.9.9" && status.broker.protocol === 2 && status.broker.sessions_old === 0, JSON.stringify(status.broker));
   run("kill");
 
   // --- automatic start ---

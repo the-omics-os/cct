@@ -49,13 +49,15 @@ export function* otherStates(own = process.pid, living = alive): Generator<{ key
   }
 }
 
-/** A pool whose name breaks the rule for names stands in the files with its ID: the line reaches the agent, and hooks of 0.2.x put it into JSON as it is. */
-const safe = (entries: readonly UnreadEntry[]): UnreadEntry[] =>
-  entries.map((entry) => ({ ...entry, pool_name: entry.pool_id === null || isPoolName(entry.pool_name) ? entry.pool_name : entry.pool_id }));
+/** Pools whose name is not good for a purpose get their ID as name. */
+const named = (entries: readonly UnreadEntry[], good: (name: string) => boolean): UnreadEntry[] =>
+  entries.map((entry) => ({ ...entry, pool_name: entry.pool_id === null || good(entry.pool_name ?? "") ? entry.pool_name : entry.pool_id }));
 
-/** `DM:2,billing:1` */
+const inJson = (name: string): boolean => !/["\\\u0000-\u001f]/.test(name);
+
+/** `DM:2,billing:1`. This line reaches the agent, so names have to follow the rule for names. */
 function label(entries: readonly UnreadEntry[]): string {
-  const all = formatUnreadFlag(safe(entries)).split("|")[1].split(",");
+  const all = formatUnreadFlag(named(entries, isPoolName)).split("|")[1].split(",");
   return all.length > LABEL_MAX ? [...all.slice(0, LABEL_MAX), `+${all.length - LABEL_MAX}`].join(",") : all.join(",");
 }
 
@@ -124,8 +126,9 @@ export class SessionFiles {
     }
   }
 
+  /** Hooks of 0.2.x put this line into their JSON as it is. */
   private writeFlag(peerId: string, { unread }: InboxState): void {
-    const path = join(FLAGS_DIR, `${peerId}.unread`), now = Date.now(), line = formatUnreadFlag(safe(unread.by_pool), now);
+    const path = join(FLAGS_DIR, `${peerId}.unread`), now = Date.now(), line = formatUnreadFlag(named(unread.by_pool, inJson), now);
     const text = line.slice(0, line.lastIndexOf("|"));
     if (path === this.flag.path && text === this.flag.text && (!unread.total && !this.runtime.renewsFlag || now - this.flag.at < FLAG_RENEW_MS)) return;
     this.flag = { path, text: put(path, line) ? text : "", at: now };
