@@ -205,18 +205,22 @@ export class Loop {
     return { items, unread, notices, pools, blockId: highest(items), wakeId: highest(items.filter((item) => wakes(item, this.runtime.name))) };
   }
 
-  /** What was handed over or came back is not known to the parked request. Asks for the state at once and writes it. Runs in the queue. */
-  async refresh(): Promise<void> {
+  /**
+   * What was handed over or came back is not known to the parked request. Asks for the state at once and writes it. Runs in the queue.
+   * If this fails, the loop asks again, without a cursor; the result says why.
+   */
+  async refresh(): Promise<Error | undefined> {
     this.epoch++;
     this.cursor = undefined;
     this.parked?.abort();
     const epoch = this.epoch;
     try {
       const answer = await this.ask(undefined, { timeoutMs: this.client.remote ? 10_000 : 5_000 }, 0);
-      if (!answer.ok || epoch !== this.epoch) return;
+      if (!answer.ok) return new Refused(answer);
+      if (epoch !== this.epoch) return;
       this.cursor = answer.data.cursor;
       await this.publish(this.stateOf(answer.data));
-    } catch {} // The loop asks again, without a cursor.
+    } catch (error) { return error as Error; }
   }
 
   private async publish(state: InboxState): Promise<void> {

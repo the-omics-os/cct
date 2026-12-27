@@ -54,6 +54,17 @@ test("two checks at once and a check before the acknowledgement never hand out a
   assert.deepEqual(broker.paths("/message/inbox").at(-1), { peer_id: me, peer_secret: "s", exclude_ids: [1], limit: 40, max_bytes: 20_000 });
 });
 
+test("an answer of the broker from before a check does not announce again what the check handed over", async () => {
+  const { broker, inbox, self, me } = await start();
+  broker.message(me);
+  await until("announced", () => self.state[3] === "1");
+  write(`${host}.told`, "2");
+  broker.faults.set("/message/inbox", () => { broker.faults.clear(); broker.message(me); });   // answers the parked request
+  assert.match(await inbox.check(1, never), /text 1[^]*text 2/);
+  await settle();
+  assert.deepEqual([self.state[3], file(`${host}.told`)], ["0", "2"]);
+});
+
 test("a call that is cancelled while it runs hands nothing over", async () => {
   const { broker, inbox, me } = await start();
   broker.message(me);
@@ -194,5 +205,9 @@ test("a subagent gets no mail and acknowledges nothing", async () => {
   await until("announced", () => self.state[3] === "1");
   assert.equal((await call({ sub: true })).content[0].text, "Mail is read by the main agent; 1 unread. Tell it.");
   assert.deepEqual(broker.paths("/message/inbox"), []);
+  broker.faults.set("/message/wait", async () => { await new Promise((resolve) => setTimeout(resolve, 50)); FakeBroker.unreachable()(); });
+  const failed = await call({ sub: true });
+  assert.ok(failed.isError && /is not reachable/.test(failed.content[0].text), failed.content[0].text);
+  broker.faults.clear();
   assert.match((await call({})).content[0].text, /text 1/);
 });

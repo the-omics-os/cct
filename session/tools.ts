@@ -245,8 +245,8 @@ export class Tools {
     const { loop } = this, { identity, runtime } = loop;
     if (role === "subagent") {
       // Its server may be so new that it has no state yet.
-      await loop.queue(() => loop.refresh());
-      if (loop.away) throw loop.away;
+      const problem = await loop.queue(() => loop.refresh());
+      if (problem) throw problem;
       const { total } = loop.state.unread;
       return total ? mainAgentReads(total) : checkText(identity.me!, { messages: [], waiting: 0, set_aside: [] });
     }

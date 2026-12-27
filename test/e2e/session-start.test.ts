@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
-import { sleep, until } from "../harness/env.ts";
+import { program, REPO, sleep, until } from "../harness/env.ts";
 import { sandbox } from "../harness/sandbox.ts";
 import { surface } from "../harness/surface.ts";
 
@@ -86,6 +86,18 @@ console.log("--- The end");
   await c.killHost();
   await until("the server ends with its program", () => { try { process.kill(pid, 0); return false; } catch { return true; } }, 8_000);
   check("SIGKILL of the program: the server ends too", true);
+
+  // Another child of the program can hold the other end of the pipe, so the input of the server never ends. Without a terminal no signal comes.
+  const d = box.prepare("d-open", { tty: false }), fifo = join(box.root, "stdin");
+  await d.startHost();
+  const server = [process.execPath, ...program(REPO, "server")];
+  d.run(["/bin/bash", "-c", `mkfifo "$0"; sleep 30 > "$0" & echo $! > "$0.pid"; "$@" < "$0"`, fifo, ...server]);
+  const state = () => readdirSync(join(box.dir, "sessions")).some((name) => name.startsWith(`${d.host.pid}.`) && name.endsWith(".state"));
+  await until("the server runs", state);
+  await d.killHost();
+  await until("the server ends without its program", () => !state(), 8_000);
+  check("SIGKILL of the program while its pipe stays open: the server ends too", true);
+  process.kill(Number(readFileSync(`${fifo}.pid`, "utf8")));
 
   console.log("--- One conversation in two windows");
   const one = await box.agent("twin"), two = await box.agent("twin");

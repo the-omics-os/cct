@@ -130,6 +130,45 @@ test("a change of conversation while the broker is away reaches nobody under the
   assert.deepEqual([...broker.online], ["peer0002"]);
 });
 
+test("changes of conversation while the broker is away: only the last one is online, also if it is the first again", async () => {
+  const { broker, self, adapter, identity } = await start();
+  const changes = async (...ids: string[]) => {
+    broker.faults.set("*", FakeBroker.unreachable());
+    for (const id of ids) { go(adapter, id); await identity.follow().catch(() => {}); }
+    broker.faults.clear();
+    await identity.follow();
+    return [self.id, ...broker.online];
+  };
+  assert.deepEqual(await changes("two", "one"), ["peer0001", "peer0001"]);
+  assert.deepEqual(await changes("two", "three"), ["peer0002", "peer0002"]);
+});
+
+test("a key of /clear that the broker never got is not given to the next conversation", async () => {
+  const { broker, self, adapter, identity } = await start();
+  broker.faults.set("/peer/rekey", FakeBroker.unreachable());
+  go(adapter, "cleared", true);
+  await identity.follow();
+  go(adapter, "other");
+  await identity.follow();
+  broker.faults.clear();
+  await identity.follow();
+  assert.deepEqual([self.id, broker.keys.get("cleared"), broker.keys.get("other")], ["peer0002", undefined, "peer0002"]);
+});
+
+test("another conversation: the parked request of the old one ends at once, and its own mark of what was told stays", async () => {
+  const broker = new FakeBroker();
+  broker.keys.set("two", "peer0009");
+  broker.message("peer0009", { message_id: 5 });
+  write("two.told", "9");
+  const { self, adapter, identity } = await start(broker, runtime({ fileKey: (chat) => chat || null }));
+  go(adapter, "two");
+  await identity.follow();
+  await until("announced", () => file(`two.${process.pid}.state`).split("|")[3] === "5");
+  await settle();
+  assert.deepEqual([self.id, broker.waiting, broker.paths("/message/wait").at(-1).peer_id], ["peer0009", 1, "peer0009"]);
+  assert.equal(file("two.told"), "9");
+});
+
 test("a tool call that cannot follow the conversation in time fails; it never goes on under the old identity", async () => {
   const { broker, self, adapter, identity } = await start();
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
