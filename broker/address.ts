@@ -17,8 +17,7 @@ export function peersNamed(text: string, pool?: PoolRow): PeerRow[] {
   const found = reachable("id = :text OR name = :text OR id || '/' || name = :text OR name || '/' || id = :text", text, pool);
   const named = found.filter(({ name }) => name === text);
   return [
-    found.filter(({ id }) => id === text),
-    found.filter(({ name }) => name !== text),
+    found.filter(({ name }) => name !== text), // By ID, alone or with the name.
     named.filter(({ id }) => isOnline(id)),
   ].find((peers) => peers.length) ?? named;
 }
