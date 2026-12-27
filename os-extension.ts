@@ -49,6 +49,8 @@ const success = (x: unknown) => x === "stop" || x === "toolUse" || x === "length
 // A provider error that another attempt cannot fix: an expired sign-in, a bad key, billing. Retrying
 // it every minute only fills the session; delivery pauses until the human acts.
 const FATAL_ERROR = /authenticat|unauthori[sz]ed|\b40[13]\b|oauth|\/login|sign(?:ed)?[ -]?in|api[ -]?key|credit balance|billing|permission denied|forbidden/i;
+// The model or a filter of its provider refuses what it reads. That stays in the context, so every retry is refused too.
+const REFUSED = /\brefusal\b|refused to complete|content_filter|\bsensitive\b|guardrail|safety|prohibited|blocklist/i;
 
 const validMessage = (m: InboxMessage) => id(m.message_id) && typeof m.body === "string" &&
   typeof m.from_id === "string" && m.from_id !== "system" && (m.from_name === null || typeof m.from_name === "string") &&
@@ -413,7 +415,7 @@ export default function inboxExtension(pi: Api): void {
     const batch = contextBatch; contextBatch = undefined;
     if (event.message?.stopReason === "error") {
       const text = String(event.message.errorMessage ?? "").replace(/\s+/g, " ").trim();
-      fatalError = FATAL_ERROR.test(text) ? text.slice(0, 200) : undefined;
+      fatalError = FATAL_ERROR.test(text) || REFUSED.test(`${event.message.rawStopReason} ${text}`) ? text.slice(0, 200) || "refused" : undefined;
     }
     if (batch && event.outcome === "completed" && event.message?.role === "assistant" && success(event.message.stopReason)) {
       const ids = consumed.get(batch.peerId) ?? new Set<number>();
@@ -442,7 +444,7 @@ export default function inboxExtension(pi: Api): void {
           paused = true;
           pausedFor = `paused: the model request failed and a retry will not fix it (${fatalError}); inbox retained. Fix it, then type anything or /cct-wake resume`;
           status(ctx, pausedFor, "paused: request error");
-          if (ctx.mode === "interactive") ctx.ui.notify(`CCT: delivery paused. The model request failed: ${fatalError}. Fix it, then type anything or run /cct-wake resume.`, "warning");
+          if (ctx.mode === "tui") ctx.ui.notify(`CCT: delivery paused. The model request failed: ${fatalError}. Fix it, then type anything or run /cct-wake resume.`, "warning");
         } else failure(ctx);
       }
     }
