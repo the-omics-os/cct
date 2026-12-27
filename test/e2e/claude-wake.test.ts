@@ -1,4 +1,5 @@
 // test: fast
+// test: cases idle; esc; conversations; restart; never
 // Claude Code with a real server, the real hooks and wait.sh: a message starts an idle session once and reaches a busy one once. The hooks
 // alone, with written files, are in wake.test.ts. The simulator reports two live waiters, a repeated wake and hooks that fail.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,7 +36,7 @@ function reader(a: Claude): { read: number[] } {
 }
 
 const cases: Record<string, () => Promise<void>> = {
-  async "idle, busy, between two turns"() {
+  async idle() {
     const a = await claude("claude-1"), log = reader(a);
     check("instructions with wake", a.agent.instructions.includes("CCT starts a turn for each new message") && !a.agent.instructions.includes("CronCreate"));
     check("status before the first turn has ended", (await status(a)).endsWith("wake: not ready, no turn has ended yet: messages wait for your next tool call or prompt"));
@@ -73,7 +74,7 @@ const cases: Record<string, () => Promise<void>> = {
     await a.agent.host.quit();
   },
 
-  async "Esc, a cancelled check, an API error"() {
+  async esc() {
     const a = await claude("claude-2", { env: { CCT_WAIT_AGAIN: "1 1 1" } }), log = reader(a);
     await a.prompt("work");
     await a.stop();
@@ -107,7 +108,7 @@ const cases: Record<string, () => Promise<void>> = {
     await a.agent.host.quit();
   },
 
-  async "/clear, /branch, /resume, compaction"() {
+  async conversations() {
     // What was read less than 5 s before a change of the conversation would come again.
     const a = await claude("claude-3", { env: { CCT_TEST_SETTLE_MS: "200" } }), log = reader(a), { id } = a.agent;
     await a.prompt("work");
@@ -146,7 +147,7 @@ const cases: Record<string, () => Promise<void>> = {
     await a.agent.host.quit();
   },
 
-  async "a new process"() {
+  async restart() {
     const a = await claude("claude-4"), log = reader(a), { id } = a.agent;
     await a.prompt("work");
     await a.stop();
@@ -167,7 +168,7 @@ const cases: Record<string, () => Promise<void>> = {
     await b.agent.host.quit();
   },
 
-  async "sessions that are never started"() {
+  async never() {
     const kinds: [string, ClaudeOptions, string][] = [
       ["-p with the entry point of a shell above", { args: ["-p", "hi"] }, "one-shot run"],
       ["no terminal", { tty: false }, "no terminal"],
@@ -190,7 +191,7 @@ const cases: Record<string, () => Promise<void>> = {
   },
 };
 for (const [name, run] of Object.entries(cases)) {
-  if (process.argv[2] && !name.startsWith(process.argv[2])) continue;
+  if (process.argv[2] && name !== process.argv[2]) continue;
   console.log(`--- ${name}`);
   await run();
 }
