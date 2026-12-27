@@ -1,0 +1,77 @@
+// Facts about processes and the project folder. A PID alone can name another process later, so start times count too.
+import { execFile, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import type { HostProcess } from "../runtimes/types.ts";
+
+const MAX_STEPS = 12;
+
+export interface Ancestor { pid: number; name: string; tty: string }
+
+const ps = (pid: number, fields: string[], env = process.env): string =>
+  spawnSync("ps", ["-ww", ...fields.flatMap((field) => ["-o", `${field}=`]), "-p", String(pid)], { encoding: "utf8", env }).stdout?.trim() ?? "";
+
+/** The processes above this one, nearest first. */
+export function ancestors(): Ancestor[] {
+  const found: Ancestor[] = [];
+  for (let pid = process.ppid; pid > 1 && found.length < MAX_STEPS;) {
+    // `comm` comes last: anywhere else macOS cuts it after 16 characters.
+    const match = /^(\d+)\s+(\S+)\s+(.+)$/.exec(ps(pid, ["ppid", "tty", "comm"]));
+    if (!match) break;
+    found.push({ pid, tty: match[2], name: basename(match[3]) });
+    pid = Number(match[1]);
+  }
+  return found;
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export const hasTerminal = (tty: string): boolean => !["", "-", "?", "??"].includes(tty);
+
+/** Was the program started for one answer? wait.sh tests the same: a word --print, or a group of short flags with p. */
+export const isOneShot = (command: string): boolean => command.split(/\s+/).some((word) => word === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(word));
+
+export const commandLine = (pid: number): string => ps(pid, ["command"]);
+
+// --- Start times ---
+
+/** Clock ticks between the start of the computer and that of the process; "" where there is no /proc. */
+function startTicks(pid: number): string {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** In the form of 0.2.x. A broker of that version compares the text and takes a session with another form for dead. */
+export function pidStart(pid: number): string {
+  return startTicks(pid) || ps(pid, ["lstart"]).replace(/\s+/g, "_") || String(Date.now());
+}
+
+/** Start time in ms, 0 if it is not known. */
+export function startedAt(pid: number): number {
+  const ticks = startTicks(pid);
+  if (ticks) return (Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1] ?? 0) + Number(ticks) / 100) * 1_000;
+  return Date.parse(`${ps(pid, ["lstart"], { ...process.env, LC_ALL: "C", TZ: "UTC" })} UTC`) || 0;
+}
+
+export const hostProcess = (pid: number, tty: string): HostProcess => ({ pid, tty, pidStart: pidStart(pid), startedAt: startedAt(pid) });
+
+// --- Project ---
+
+export async function gitInfo(cwd: string): Promise<{ git_root?: string; git_branch?: string }> {
+  const git = (...args: string[]) => new Promise<string | undefined>((resolve) => {
+    execFile("git", args, { cwd, timeout: 2_000 }, (error, stdout) => resolve(error ? undefined : stdout.trim() || undefined));
+  });
+  const [git_root, git_branch] = await Promise.all([git("rev-parse", "--show-toplevel"), git("rev-parse", "--abbrev-ref", "HEAD")]);
+  return { git_root, git_branch };
+}

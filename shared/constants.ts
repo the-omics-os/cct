@@ -43,15 +43,19 @@ export interface Config {
   strict?: boolean;
 }
 
-/** config.json; empty if it is missing or damaged. */
-export function readConfig(): Config {
+/** config.json; empty if it is missing, undefined if it is damaged. */
+function loadConfig(): Config | undefined {
   try {
     const value = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-    return value && typeof value === "object" ? value : {};
-  } catch {
-    return {};
+    return value && typeof value === "object" ? value : undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
   }
 }
+/** config.json; empty if it is missing or damaged. */
+export const readConfig = (): Config => loadConfig() ?? {};
+/** Then nobody knows whether the broker of this machine runs somewhere else. */
+export const configDamaged = (): boolean => !loadConfig();
 
 export interface BrokerAddress {
   /** Without a slash at the end. */
