@@ -99,10 +99,13 @@ for (const shell of SHELLS) {
 
   // A program between Claude Code and the hook.
   files.write("told", "");
-  const below = async (env: Record<string, string>) => saw(await agent.run(["/bin/sh", "-c", `"${shell}" "${agent.root}/hook.sh"; true`], { input: JSON.stringify(call()), env }).done);
-  same(at("below another shell without CLAUDE_PID"), await below({}), process.platform === "linux" ? refusal(3, "DM:1,billing:2") : "pass");
+  const one = `"${shell}" "${agent.root}/hook.sh"; true`;
+  const under = async (command: string, env: Record<string, string> = {}) => saw(await agent.run(["/bin/sh", "-c", command], { input: JSON.stringify(call()), env }).done);
+  const below = (env: Record<string, string>) => under(`/bin/sh -c '${one}'; true`, env);
+  same(at("below one shell without CLAUDE_PID"), await under(one), process.platform === "linux" ? refusal(3, "DM:1,billing:2") : "pass");
   files.write("told", "");
-  same(at("below another shell with CLAUDE_PID"), await below({ CLAUDE_PID: String(pid) }), refusal(3, "DM:1,billing:2"));
+  same(at("below two shells without CLAUDE_PID"), await below({}), "pass");
+  same(at("below two shells with CLAUDE_PID"), await below({ CLAUDE_PID: String(pid) }), refusal(3, "DM:1,billing:2"));
   // A Claude without CCT that an agent started in its shell can inherit the variable.
   files.write("told", "");
   files.write("session", "s2|startup\n");

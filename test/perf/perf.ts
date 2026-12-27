@@ -175,26 +175,27 @@ async function stall(broker: Broker, work: Promise<unknown>): Promise<number> {
 
 const SESSIONS = 200;
 
-if (wanted("broker")) {
-  const broker = await startBroker("broker"), group = await sessions(broker, SESSIONS);
+// 200 is far more than one team has. The limit of the busy broker stands for a broadcast to all of them every second: about 400 requests/s.
+if (wanted("broker")) for (const [count, busyLimit] of [[50, 15], [SESSIONS, 30]] as const) {
+  const broker = await startBroker(`broker-${count}`), group = await sessions(broker, count);
   await sleep(2_000);
   const idle = broker.cpu();
   await sleep(15_000);
-  limit(`${SESSIONS} sessions parked: broker CPU`, (broker.cpu() - idle) / 15 * 100, 1, "%");
-  await latencies(`${SESSIONS} sessions`, group, 1);
+  limit(`${count} sessions parked: broker CPU`, (broker.cpu() - idle) / 15 * 100, 1, "%");
+  await latencies(`${count} sessions`, group, 1);
   await sleep(1_000);
   let sent = 0;
   const before = broker.cpu(), began = performance.now();
   const busy = (async () => {
     for (; sent < 100; sent++) {
       await sleep(Math.max(0, began + sent * 200 - performance.now()));
-      await group.send(sent % 5 ? group.peers[1 + sent * 7 % (SESSIONS - 1)] : "@big");
+      await group.send(sent % 5 ? group.peers[1 + sent * 7 % (count - 1)] : "@big");
     }
   })();
   const worst = await stall(broker, busy);
-  limit(`${SESSIONS} sessions, 5 messages/s, every fifth a broadcast: broker CPU`, (broker.cpu() - before) / ((performance.now() - began) / 1000) * 100, 15, "%");
-  limit(`${SESSIONS} sessions: longest stall of /health`, worst, 100, "ms");
-  limit(`${SESSIONS} sessions: broker memory (RSS)`, rssMB(broker.pid), 200, "MB");
+  limit(`${count} sessions, 5 messages/s, every fifth a broadcast: broker CPU`, (broker.cpu() - before) / ((performance.now() - began) / 1000) * 100, busyLimit, "%");
+  limit(`${count} sessions: longest stall of /health`, worst, 100, "ms");
+  limit(`${count} sessions: broker memory (RSS)`, rssMB(broker.pid), 200, "MB");
   await group.stop();
 }
 
