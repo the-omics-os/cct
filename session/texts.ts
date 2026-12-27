@@ -27,7 +27,7 @@ export const mainAgentReads = (unread: number) => `Mail is read by the main agen
 // --- Status ---
 
 export const idChanged = (before: string, now: string) => `Your CCT ID changed from ${before} to ${now}.`;
-export const alsoOpen = (process: string) => `This session is also open in process ${process}. A message goes to the one that reads first.`;
+export const alsoOpen = (process: string) => `This session is also open in process ${process}. Both can get the same message; the later one then says "shown again".`;
 /** `wake` as the adapter says it. */
 export const wakeLine = (wake: string) => `wake: ${wake}${/^(not ready|off)/.test(wake) ? ": messages wait for your next tool call or prompt" : ""}`;
 

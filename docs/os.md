@@ -114,7 +114,7 @@ A pool message carries one more line, such as `Pool "billing", to you.` or `Pool
   streak limit and no human reset is needed. A batch is offered once per run; a
   batch without a completed response is retried after settle with backoff (2s,
   doubling, capped at 60s). A provider error that a retry cannot fix (an expired
-  sign-in, a bad API key, billing) pauses delivery until `/cct-wake resume` or
+  sign-in, a bad API key, billing, a refusal by the model) pauses delivery until `/cct-wake resume` or
   human input. Nothing bounds a reply loop between two automatically
   woken agents; use `CCT_OS_AUTO_WAKE=0` where that is not acceptable.
 - **Cancellation and lifecycle:** Esc/abort retains unread work, pauses automatic

@@ -102,7 +102,7 @@ console.log("--- The end");
   console.log("--- One conversation in two windows");
   const one = await box.agent("twin"), two = await box.agent("twin");
   same("one identity", one.id, two.id);
-  check("status tells it", (await one.tool("cct", { action: "status" })).includes(`This session is also open in process ${two.host.pid}. A message goes to the one that reads first.`));
+  check("status tells it", (await one.tool("cct", { action: "status" })).includes(`This session is also open in process ${two.host.pid}. Both can get the same message; the later one then says "shown again".`));
   await two.stop();
   check("the other one goes on after its end", await online(one.id) && existsSync(join(box.dir, "sessions", `${one.host.pid}.${one.serverPid}.state`)));
   await box.close();

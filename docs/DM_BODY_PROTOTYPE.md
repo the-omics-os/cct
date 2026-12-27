@@ -173,7 +173,7 @@ replies: eligible replies arrive automatically.
 - Each batch is offered once per run. A batch without a completed response is
   retried after settle with backoff (2s, doubling, capped at 60s); transient
   failures never stop retries. A provider error that a retry cannot fix (an
-  expired sign-in, a bad API key, billing) pauses delivery until `/cct-wake
+  expired sign-in, a bad API key, billing, a refusal by the model) pauses delivery until `/cct-wake
   resume` or human input. Old `cct-inbox-budget-v1` session entries are ignored.
 - Abort/Esc pauses automatic work without acknowledging interrupted bodies or
   restarting on settle. The pause is held in memory (a reload or restart clears
