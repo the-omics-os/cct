@@ -38,11 +38,21 @@ if [ "$MODE" = hook ]; then
   fi
 
   # A waiter keeps a run without a user alive for ever. An agent's shell passes the entry point "cli" on to every Claude
-  # it starts, and programs that use the SDK give no -p, so all three tests are needed.
+  # it starts, and programs that use the SDK give no -p, so all three tests are needed. ps shows no quotes, and a prompt may say
+  # `mkdir -p`: it begins at the first word that is neither an option nor a path and does not follow an option.
   [ "$CLAUDE_CODE_ENTRYPOINT" = cli ] && [ "$CCT_WAKE" != 0 ] || pass
   set -f; set -- $(ps -ww -o tty= -o command= -p "$H" 2>/dev/null); set +f
   case "$1" in ''|-|*\?*) pass ;; esac
-  for w; do case "$w" in --print) pass ;; --*|-*[!A-Za-z]*) ;; -*p*) pass ;; esac; done
+  shift; B=-; PROMPT=""
+  for w; do
+    case "$w" in
+      --print) pass ;;
+      --*|-*[!A-Za-z]*) ;;
+      -*p*) [ -n "$PROMPT" ] || pass ;;
+      -*|/*) ;;
+      *) case "$B" in -*) ;; *) PROMPT=1 ;; esac ;;
+    esac; B=$w
+  done
 
   if [ "$EVENT" != SessionStart ]; then
     pick "$K".*.state || pass                                  # a server of 0.2.x: its agent keeps a cron job

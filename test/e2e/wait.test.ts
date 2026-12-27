@@ -192,6 +192,10 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 7 });
     t.same("wakes", await t.ends("Stop", {}, { COLUMNS: "20" }), wake(7));
   }, { args: ["--model", "haiku", "--permission-mode", "plan", "-c", "--append-system-prompt", "a-p -x9p"] }],
+  ["an interactive claude that was started with a prompt", async (t) => {
+    t.files.deliver({ id: 7 });
+    t.same("words of the prompt are no options: wakes", await t.ends("Stop"), wake(7));
+  }, { args: ["--model", "haiku", "Create the folders with mkdir -p, then: find . -type f -empty"] }],
   ...[["-p", "hello"], ["-cp", "hello"], ["--model", "haiku", "--print", "hello"]].map((args): typeof cases[number] => [`claude ${args.join(" ")}, started by an agent`, async (t) => {
     t.files.deliver({ id: 7 });
     t.same("silent, also with a narrow terminal", `${await t.ends("SessionStart", { source: "resume" })} ${await t.ends("Stop", {}, { COLUMNS: "20" })}`, `${QUIET} ${QUIET}`);

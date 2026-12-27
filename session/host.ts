@@ -35,8 +35,14 @@ export function alive(pid: number): boolean {
 
 export const hasTerminal = (tty: string): boolean => !["", "-", "?", "??"].includes(tty);
 
-/** Was the program started for one answer? wait.sh tests the same: a word --print, or a group of short flags with p. */
-export const isOneShot = (command: string): boolean => command.split(/\s+/).some((word) => word === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(word));
+/**
+ * Was the program started for one answer? wait.sh tests the same: a word --print, or a group of short flags with p. `ps` shows no quotes, and a
+ * prompt may say `mkdir -p`. It begins at the first word that is neither an option nor a path and does not follow an option.
+ */
+export function isOneShot(command: string): boolean {
+  const words = command.split(/\s+/), prompt = words.findIndex((word, i) => i > 0 && !/^[-/]/.test(word) && !words[i - 1].startsWith("-"));
+  return words.includes("--print") || words.slice(0, prompt < 0 ? undefined : prompt).some((word) => /^-[A-Za-z]*p[A-Za-z]*$/.test(word));
+}
 
 export const commandLine = (pid: number): string => ps(pid, ["command"]);
 /** Path of the program, or only its name. */
