@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const dir = process.env.CCT_DIR!;
 const json = (name: string): any => { try { return JSON.parse(readFileSync(join(dir, name), "utf8")); } catch { return {}; } };
-/** version: of /health. old: as 0.2.x. auth: of /health. sessions: client versions in /status. fail: exit 1. ignoreTerm: survive SIGTERM. slow: ms before it waits. */
+/** old: as 0.2.x. version, auth: of /health. sessions: client versions in /status. fail: exit 1. ignoreTerm: survive SIGTERM. slow: ms before it waits. */
 const stub = json("stub.json"), config = json("config.json");
 const port = Number(process.env.CCT_PORT);
 const local = process.env.CCT_LOCAL === "1";

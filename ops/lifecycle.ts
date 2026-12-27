@@ -29,7 +29,9 @@ const alive = (pid: number) => {
 function localAddress() {
   const address = brokerAddress();
   if (address.remote) {
-    throw new Fail(`The broker address ${address.url} leads to another machine. Run this command there, or unset it with 'cct config rm broker'.`);
+    const byKey = !brokerAddress(process.env, { ...readConfig(), remote: false }).remote;
+    const change = byKey ? "cct config rm remote" : process.env.CCT_BROKER ? "unset CCT_BROKER" : "cct config rm broker";
+    throw new Fail(`The broker address ${address.url} leads to another machine. Run this command there, or unset it with '${change}'.`);
   }
   return address;
 }

@@ -10,7 +10,7 @@ import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { carryOut, jsonAt, pointHookLink, prepareFolders, record, type Context, type Runtime } from "./common.ts";
 import { grok, grokDir } from "./grok.ts";
-import { findOsPackage, os } from "./os.ts";
+import { findOsPackage, os, osRefusal, osUsesCct } from "./os.ts";
 
 const INSTALLERS = { claude, codex, os, grok };
 const RUNTIMES = Object.keys(INSTALLERS) as Runtime[];
@@ -34,20 +34,26 @@ export function install(command: "install" | "uninstall", args: readonly string[
   if (installing && IS_CHECKOUT && !dev) {
     throw new Fail("This is a git checkout. New sessions would run whatever branch is checked out here. Install a release instead, or add --dev.");
   }
-  const stable = !dev && !project;
-  const context: Context = {
-    install: installing, project, dev, dryRun,
-    dir: stable ? HOOK_LINK : PKG_ROOT,
-    selected: named.length ? named : detected(),
-  };
+  // Only Claude knows a project scope; the other runtimes are changed for the whole machine, so they have to be named.
+  let selected = named.length ? named : project ? ["claude" as const] : detected();
   jsonAt(INSTALL_PATH); // written last, so a damaged one has to stop us now
+  const refusal = selected.includes("os") ? osRefusal() : undefined;
+  // Without this, a chain of commands would stop when the other runtimes have already lost CCT.
+  if (refusal && !installing && osUsesCct()) throw new Fail(`${refusal} Nothing was uninstalled.`);
+  if (refusal && !named.length) {
+    console.log(`os was left as it is. ${refusal}`);
+    selected = selected.filter((runtime) => runtime !== "os");
+  }
+  const dirOf = (runtime: Runtime) => (dev || (project && runtime === "claude") ? PKG_ROOT : HOOK_LINK);
+  const stable = selected.some((runtime) => dirOf(runtime) === HOOK_LINK);
   if (installing && !dryRun) {
     prepareFolders();
     if (stable) pointHookLink();
   } else if (installing && stable) {
     console.log(`Would point ${HOOK_LINK} at ${PKG_ROOT}`);
   }
-  for (const runtime of context.selected) {
+  for (const runtime of selected) {
+    const context: Context = { install: installing, project, dev, dryRun, dir: dirOf(runtime), selected };
     try {
       const change = INSTALLERS[runtime](context);
       const hooksChanged = carryOut(context, change);

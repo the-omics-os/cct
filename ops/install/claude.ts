@@ -69,7 +69,8 @@ export function claude(context: Context): Change {
     notes.push(ruleNote([...new Set([claudePaths(false).settings, paths.settings])]));
   }
   const grok = readText(grokHooksFile());
-  const grokHooks = grok !== null && grok.includes("hook-grok.sh") && !context.selected.includes("grok");
+  // The entry of a project is not the one that grok lives on.
+  const grokHooks = !paths.own && grok !== null && grok.includes("hook-grok.sh") && !context.selected.includes("grok");
   notes.push(grokHooks && (context.install
     ? "grok hooks are installed, and grok reads the MCP entry of Claude: it would get a new server with an old hook. Run: cct install --grok"
     : `grok hooks remain, and grok loses the CCT entry it reads from ${paths.json}. Run: cct install --grok, or cct uninstall --grok.`));

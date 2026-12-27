@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readlinkSync, renameSync, symlinkSync, unlinkSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
-import { CCT_DIR, FIRED_DIR, INSTALL_PATH, SESSIONS_DIR, readConfig } from "../../shared/constants.ts";
+import { CCT_DIR, CONFIG_PATH, FIRED_DIR, INSTALL_PATH, SESSIONS_DIR, readConfig } from "../../shared/constants.ts";
 import { HOOKS, type HookRow } from "../../shared/hook-table.ts";
 import { HOOK_LINK, PKG_ROOT } from "../../shared/paths.ts";
 import { atomicEdit, changes, ownedScript, plan, apply, readText, type Edit } from "../files.ts";
@@ -116,6 +116,8 @@ export function prepareFolders(): void {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
   }
+  // It can hold a token, and 0.2.x wrote it readable for everybody.
+  if (existsSync(CONFIG_PATH)) chmodSync(CONFIG_PATH, 0o600);
 }
 
 /** Hook commands name this link, so that they, and Codex's approval of them, survive an update. */

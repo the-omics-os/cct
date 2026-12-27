@@ -42,6 +42,10 @@ changed, so expect one full prompt-cache miss at the first request of each resum
 
 - `cct install --project` writes the server into `.mcp.json`. It used `./.claude.json` before, where Claude Code never looks.
 - os: the warning after a model error that no retry can fix is shown. It never was.
+- `cct install --project` and `cct uninstall --project` without a runtime flag change only Claude Code. Before, they also changed
+  the global setup of Codex, os and grok.
+- `cct install` leaves os as it is, and goes on, if the shell lacks `PI_CODING_AGENT_DIR` of the os launcher. `cct uninstall`
+  refuses before it changes anything if os still loads CCT.
 
 ### Removed
 

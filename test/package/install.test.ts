@@ -1,6 +1,6 @@
 // `cct install` and `uninstall` for Claude, Codex and grok, each in a private HOME. os has its own files.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { REPO } from "../harness/env.ts";
@@ -102,6 +102,56 @@ try {
   cli(a, ["install", "--claude", "--project"], h.env, h.env.HOME);
   check("--project in the home folder is the same as without it", h.json(".claude.json").mcpServers.cct !== undefined && !existsSync(h.at(".mcp.json")));
 
+  // --- which runtimes a command changes ---
+  /** Programs that only have to be found. None of them is started. */
+  const withPrograms = (h: ReturnType<typeof home>, ...names: string[]) => {
+    h.write("os-package/package.json", JSON.stringify({ name: "@the-omics-os/os", bin: { os: "os" } }));
+    for (const name of ["os", ...names]) {
+      const file = name === "os" ? "os-package/os" : `bin/${name}`;
+      h.write(file, "#!/bin/sh\nexit 88\n");
+      chmodSync(h.at(file), 0o755);
+    }
+    mkdirSync(h.at("bin"), { recursive: true });
+    symlinkSync(h.at("os-package/os"), h.at("bin/os"));
+    h.env.PATH = `${h.at("bin")}:${dirname(process.execPath)}:/usr/bin:/bin`;
+  };
+  h = home();
+  withPrograms(h, "codex", "grok");
+  mkdirSync(h.at(".codex"));
+  h.write("proj/x", "");
+  const files = [".codex/config.toml", ".grok/hooks/cct.json", ".grok/config.toml", ".claude.json", ".claude/settings.json"];
+  const state = () => files.map((file) => (existsSync(h.at(file)) ? h.read(file) : null));
+  cli(a, ["install"], h.env);
+  const global = state();
+  check("without a flag every runtime found is installed", global.every((text) => text !== null));
+  r = cli(a, ["install", "--project"], h.env, h.at("proj"));
+  check("--project alone installs only Claude", r.code === 0 && existsSync(h.at("proj/.mcp.json")) && JSON.stringify(state()) === JSON.stringify(global) && !r.out.includes("grok"), r.all);
+  r = cli(a, ["install", "--project", "--claude", "--codex", "--grok"], h.env, h.at("proj"));
+  check("a runtime named with it keeps its global hooks and the stable link", r.code === 0 && JSON.stringify(state()) === JSON.stringify(global), r.all);
+  r = cli(a, ["uninstall", "--project"], h.env, h.at("proj"));
+  check("uninstall --project alone removes only Claude", r.code === 0 && !h.read("proj/.mcp.json").includes("cct") && JSON.stringify(state()) === JSON.stringify(global) && !r.out.includes("grok"), r.all);
+
+  // --- os in a shell that lacks the variable of its launcher ---
+  h = home();
+  withPrograms(h);
+  h.write(".os/agent/settings.json", '{"extensions":["/mine.ts"]}');
+  const launcher = { ...h.env, PI_CODING_AGENT_DIR: h.at(".os/agent") };
+  r = cli(a, ["install"], h.env);
+  check("install skips os and goes on", r.code === 0 && r.out.includes("os was left as it is.") && r.out.includes("PI_CODING_AGENT_DIR") && existsSync(h.at(".claude.json"))
+    && h.read(".os/agent/settings.json") === '{"extensions":["/mine.ts"]}' && !h.json(".cct/install.json").runtimes.os, r.all);
+  r = cli(a, ["install", "--os"], h.env);
+  check("but not if os is named", r.code === 1 && r.err.includes("PI_CODING_AGENT_DIR"), r.all);
+  r = cli(a, ["uninstall", "--dry-run"], h.env);
+  check("uninstall skips an os without CCT", r.code === 0 && r.out.includes("os was left as it is."), r.all);
+  r = cli(a, ["install"], launcher);
+  check("with the variable os is installed too", r.code === 0 && h.json(".os/agent/settings.json").extensions[0] === join(a, "os-extension.ts"), r.all);
+  const installed = [h.read(".claude.json"), h.read(".claude/settings.json"), h.read(".os/agent/settings.json")];
+  r = cli(a, ["uninstall"], h.env);
+  check("uninstall refuses before it changes anything while os uses CCT", r.code === 1 && r.err.includes("PI_CODING_AGENT_DIR")
+    && JSON.stringify([h.read(".claude.json"), h.read(".claude/settings.json"), h.read(".os/agent/settings.json")]) === JSON.stringify(installed), r.all);
+  r = cli(a, ["uninstall"], launcher);
+  check("with the variable everything goes", r.code === 0 && !h.read(".claude.json").includes("cct") && !h.read(".os/agent/settings.json").includes("os-extension"), r.all);
+
   h = home();
   h.write(".claude.json", '{"big": 12345678901234567890}');
   r = cli(a, ["install", "--claude"], h.env);
@@ -144,6 +194,20 @@ try {
     && text.includes("[mcp_servers.cct.tools]") && text.split("[[hooks.PreToolUse]]").length === 2, r.all + text);
   cli(a, ["uninstall", "--codex"], h.env);
   check("uninstall removes the server, its subtables and every hook", !h.read(".codex/config.toml").includes("mcp_servers.cct") && !h.read(".codex/config.toml").includes("hooks."), h.read(".codex/config.toml"));
+
+  // Codex keeps the approval of a hook under its position, so a hook of the user behind ours must not move.
+  h = home();
+  const group = (command: string, matcher = "") => `[[hooks.PreToolUse]]\n${matcher}\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "${command}"\ntimeout = 1\n\n`;
+  const start = `[[hooks.SessionStart]]\nmatcher = "startup|resume"\n\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "/old/cct/session-start-codex.sh"\ntimeout = 1\n\n`;
+  h.write(".codex/config.toml", group("/opt/x/first.sh") + group("/old/cct/hook-codex.sh", 'matcher = "x"\n') + start + group("/opt/x/mine.sh") + group("/older/cct/hook-codex.sh"));
+  r = cli(a, ["install", "--codex"], h.env);
+  text = h.read(".codex/config.toml");
+  const inOrder = [...text.matchAll(/^command = "(.*hook-codex\.sh.*|\/opt.*)"$/gm)].map((match) => match[1].includes("/opt/") ? match[1] : "ours");
+  check("an update writes our Codex hook where the old one stood", r.code === 0 && inOrder.slice(0, 4).join() === "/opt/x/first.sh,ours,ours,/opt/x/mine.sh"
+    && text.includes('[[hooks.PreToolUse]]\nmatcher = ".*"\n') && !text.includes("/old") && !text.includes("startup|resume") && text.split("[[hooks.PreToolUse]]").length === 4
+    && text.split("/current/hook-codex.sh").length === 6 && !text.includes("timeout = 1\n\n[[hooks.SessionStart"), r.all + text);
+  cli(a, ["install", "--codex"], h.env);
+  check("and the next install writes nothing", h.read(".codex/config.toml") === text);
 
   // Everything of the user around and between our tables, with both kinds of line ends.
   const user = `[features]\ncodex_hooks = true # mine\n\n# server\n\n# two folders\n[projects."/w/c#/[slug]"]\ntrust_level = "trusted"\n\n# not ours\n[mcp_servers."cct.dev"]\ncommand = "d" # it's\n`;
@@ -230,9 +294,18 @@ try {
   check("config show names the mode", r.out.includes("Mode: remote") && !r.out.includes("k".repeat(20)), r.all);
   r = cli(a, ["config", "set", "token", "secret"], h.env);
   check("a short token is not shown at all", r.out.includes("Set token = ...") && !r.all.includes("secr"), r.all);
+  chmodSync(h.at(".cct/config.json"), 0o644); // as 0.2.x wrote it
+  cli(a, ["install", "--claude"], h.env);
+  check("install makes a readable config.json private", (lstatSync(h.at(".cct/config.json")).mode & 0o777) === 0o600);
   cli(a, ["config", "set", "strict", "on"], h.env);
   r = cli(a, ["kill"], h.env);
-  check("kill refuses when the broker is elsewhere", h.json(".cct/config.json").strict === true && r.code === 1 && r.err.includes("another machine"), r.all);
+  check("kill refuses when the broker is elsewhere", h.json(".cct/config.json").strict === true && r.code === 1 && r.err.includes("another machine") && r.err.includes("cct config rm broker"), r.all);
+  r = cli(a, ["kill"], { ...h.env, CCT_BROKER: "http://10.0.0.1:1" });
+  check("and names what to change: the variable", r.code === 1 && r.err.includes("unset CCT_BROKER"), r.all);
+  cli(a, ["config", "rm", "broker"], h.env);
+  cli(a, ["config", "set", "remote", "true"], h.env);
+  r = cli(a, ["start"], h.env);
+  check("or the key remote", r.code === 1 && r.err.includes("cct config rm remote") && !r.err.includes("rm broker"), r.all);
 } finally {
   for (const made of boxes) made.remove();
   rmSync(work, { recursive: true, force: true });

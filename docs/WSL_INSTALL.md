@@ -51,7 +51,7 @@ cct install --os
 ```
 
 The os host must retain this environment when it starts. The installer prints
-resolved settings, MCP config, cache/onboarding and wrapper state paths and
+resolved settings, MCP config and wrapper state paths and
 refuses writes under `.pi`. Confirm paths match the intended profile. Keep
 package artifacts, npm cache, CCT state and project checkouts on the Linux
 filesystem, not `/mnt/c`.

@@ -33,17 +33,28 @@ function setHooks(path: string, text: string, context: Context): string {
   if (JSON.stringify(present.sort()) === JSON.stringify(wanted.sort())) return text;
 
   // [[hooks.E]] and the [[hooks.E.hooks]] after it are one group: the parent goes with its last child.
-  const gone = new Set<Table>();
+  const gone = new Set(toml.tables.filter(ourHook)), missing = [...rows];
   toml.tables.forEach((table, i) => {
-    if (ourHook(table)) gone.add(table);
     if (!table.array || !/^hooks\.[^.]+$/.test(table.name)) return;
     const children: Table[] = [];
     for (let j = i + 1; toml.tables[j]?.name === `${table.name}.hooks`; j++) children.push(toml.tables[j]);
-    if (children.length && children.every(ourHook)) gone.add(table);
+    if (!children.length || !children.every(ourHook)) return;
+    // Codex keeps an approval under the position of the hook. Ours is rewritten where it stands, so that no hook of the user moves.
+    const at = children.length === 1 ? missing.findIndex((row) => table.name === `hooks.${row.event}`) : -1;
+    if (at < 0) {
+      gone.add(table);
+      return;
+    }
+    const [row] = missing.splice(at, 1), old = entry(table, "matcher");
+    if (row.matcher !== undefined) setLine(table, "matcher", `matcher = ${q(row.matcher)}`);
+    else if (old) table.body.splice(old.start, old.end - old.start);
+    setLine(children[0], "command", `command = ${q(hookCommand(context.dir, row))}`);
+    setLine(children[0], "timeout", `timeout = ${row.timeout}`);
+    gone.delete(children[0]);
   });
   removeTables(toml, (table) => gone.has(table));
   let out = printToml(toml);
-  for (const row of rows) {
+  for (const row of missing) {
     out = appendBlock(out, [
       `[[hooks.${row.event}]]`, ...(row.matcher === undefined ? [] : [`matcher = ${q(row.matcher)}`]), "",
       `[[hooks.${row.event}.hooks]]`, 'type = "command"', `command = ${q(hookCommand(context.dir, row))}`, `timeout = ${row.timeout}`,

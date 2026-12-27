@@ -22,9 +22,11 @@ os
 ```
 
 The host must retain these values; launcher settings are not exported back to the installer shell. The installer
-prints the resolved settings, MCP config, cache/onboarding and wrapper-state paths, and refuses writes under `.pi`.
-Runtime flags can be combined; without flags, installation selects Claude plus any detected Codex or os.
-`--project` applies to Claude only.
+prints the resolved settings, MCP config and wrapper-state paths, and refuses writes under `.pi`. Without these
+variables a plain `cct install` leaves os as it is, `cct install --os` fails, and `cct uninstall` stops before it
+changes anything while os still loads CCT.
+Runtime flags can be combined; without flags, installation selects Claude plus any detected Codex, os or grok.
+`--project` applies to Claude only: alone it selects only Claude, and a runtime named with it is changed globally.
 
 The outgoing formatter ships as CCT's `os-mcp-extension.ts`, which delegates to the verified original
 `pi-mcp-adapter@2.33.0` factory. No os-core or third-party file edits are needed. The installer replaces the

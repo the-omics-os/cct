@@ -41,8 +41,8 @@ Commands:
   help                         Show this help
 
 Installation scope:
-  No runtime flags: Claude Code plus detected Codex, os, and grok.
-  Runtime flags may be combined. --project scopes only Claude; os uses global settings.
+  No runtime flags: Claude Code plus detected Codex, os, and grok; with --project only Claude Code.
+  Runtime flags may be combined. --project scopes only Claude; the others use global settings.
 
 LAN mode:
   Host the broker:   cct lan-start --token <shared-secret>
