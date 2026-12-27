@@ -119,13 +119,51 @@ of `test-integration.sh`).
 
 ### Added
 
-- grok-cli runtime (experimental): `cct install --grok` / `cct uninstall --grok`
-  write or remove a one-line plugin stub at `~/.grok/plugins/cct.js` that loads
-  `grok-plugin.ts`. One peer per grok instance directory
-  (`session_key = grok:<sanitized dir>`), with register, heartbeat, revive and
-  unregister. Identity and lifecycle only: no message delivery or tools yet.
-  Without runtime flags, `cct install` also selects grok when `grok` is on PATH
-  or `~/.grok` exists. Acceptance: `npm run test:grok-identity` (private broker).
+- grok-cli runtime: first-class peers with stable identity and message delivery.
+  `cct install --grok` / `cct uninstall --grok` write or remove
+  `~/.grok/hooks/cct.json` (honors `GROK_HOME`). The MCP server is reused from
+  `~/.claude.json`, which grok loads; `[mcp_servers.cct]` is added to
+  `~/.grok/config.toml` only when that entry is missing. Without runtime flags,
+  `cct install` also selects grok when `grok` is on PATH or `~/.grok` exists.
+  - Detection prefers the nearest ancestor process named `grok` over env vars
+    (`AI_AGENT=os` leaks into a grok started from an os shell).
+  - Identity `grok:<GROK_SESSION_ID>` (fallback `grok-host:<pid>_<start>`): the same
+    peer survives MCP respawns, `grok -r` and reconnects. Names are `grok-XXXX`.
+    The pidmap is `grok_<pid>_<start>` so Claude's `hook.sh` (also loaded by grok)
+    can never match it.
+  - Busy delivery: `hook-grok.sh` adds a non-blocking `PreToolUse` note once per
+    unread state and holds the turn end once (`Stop`, guarded by `stopHookActive`).
+  - Idle delivery: the agent starts one persistent `monitor` running
+    `monitor-grok.sh`; each new unread state wakes it. Grok discards
+    `UserPromptSubmit` stdout, so there is no prompt injection.
+  - Visible signal: `statusline-grok.sh`, a `[ui.status_line]` command row refreshed
+    every 2s: `CCT <name> · ✉ DM(1) @pool(2) · wake on|off`. Installed only when
+    `config.toml` has no `status_line`; an existing one is never replaced. The grok
+    pidmap gained a third field (the session id) so the row can find its peer.
+  - Idle wake survives `grok -r` and `/new`: the monitor writes a heartbeat, and the
+    first tool call of a grok process without a live monitor gets a one-time reminder
+    to start one (verified: an agent given a prompt that never mentioned CCT started it).
+  - Limits: hooks need folder trust (`/hooks-trust` or `--trust`), including
+    user-level hooks; the agent must start the monitor. Headless `grok -p` runs: the
+    reminder makes the agent start the monitor, and a running monitor keeps `grok -p`
+    from exiting (seen live, not yet fixed).
+  - Acceptance: `npm run test:grok` (87 checks; private broker, temp `HOME`/`GROK_HOME`). Also
+    verified by hand against grok 1.0.77 (idle wake, busy nudge, resume identity,
+    monitor reminder). The status row itself is only unit-tested against grok's
+    documented payload: `[ui]` loads solely from `~/.grok/config.toml`.
+
+### Fixed
+
+- Claude Code: `hook.sh` never blocked on unread messages. Since 2026-07-03 (commit
+  2ba3729, first released in 0.2.0) it read the pidmap and flag with `read -r ... || exit 0`, but CCT writes
+  both files without a trailing newline, so `read` returned 1 and the hook exited
+  before checking anything. Only the 60s cron poll delivered. Now `|| [ -n "$VAR" ]`,
+  as the Codex hooks already did. Sessions that were silently skipped will start to
+  be blocked on their next tool call after an unread message, as designed.
+- All runtimes: a message that arrived after an agent had read once did not raise
+  the unread flag until the next explicit `cct_check_messages`: the poller skipped
+  flag writes while a deferred ack was pending. It now keeps polling and subtracts
+  the pending batch per pool, and discards a result that raced with an ack.
 
 ## 0.2.4
 

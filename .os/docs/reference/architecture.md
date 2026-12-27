@@ -44,7 +44,9 @@ cct/
   server.ts              MCP stdio server (17-tool legacy surface; 2-tool compact os surface)
   cli.ts                 CLI (runtime-scoped installer for Claude, Codex and os)
   os-extension.ts        Canonical os identity and automatic DM body delivery
-  grok-plugin.ts         grok-cli runtime plugin (experimental): identity, registration, lifecycle
+  hook-grok.sh           grok PreToolUse note and Stop gate (pure bash, fail-open)
+  monitor-grok.sh        grok idle delivery: one line per new unread state, heartbeat
+  statusline-grok.sh     grok status row: peer name, unread, wake on or off
   os-mcp-extension.ts    Release-owned outgoing wrapper delegating the original adapter
   hook.sh                Claude Code PreToolUse hook (pure bash, <10ms, stale detection)
   hook-codex.sh          Codex PreToolUse hook (JSON stdin/stdout, <10ms, session_id lookup)

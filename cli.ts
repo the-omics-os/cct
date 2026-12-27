@@ -48,10 +48,13 @@ const OS_EXTENSION_PATH = join(CCT_DIR, "os-extension.ts");
 const OS_MCP_EXTENSION_PATH = join(CCT_DIR, "os-mcp-extension.ts");
 // The prototype must never run alongside the canonical body-delivery extension.
 const OS_PROTOTYPE_EXTENSION_PATH = join(CCT_DIR, "os-inbox-extension.ts");
-const GROK_PLUGIN_PATH = join(CCT_DIR, "grok-plugin.ts");
-const GROK_CONFIG_DIR = join(homedir(), ".grok");
-const GROK_PLUGINS_DIR = join(GROK_CONFIG_DIR, "plugins");
-const GROK_PLUGIN_FILE = join(GROK_PLUGINS_DIR, "cct.js");
+const HOOK_GROK_PATH = join(CCT_DIR, "hook-grok.sh");
+const STATUSLINE_GROK_PATH = join(CCT_DIR, "statusline-grok.sh");
+const GROK_CONFIG_DIR = process.env.GROK_HOME ?? join(homedir(), ".grok");
+const GROK_HOOKS_FILE = join(GROK_CONFIG_DIR, "hooks", "cct.json");
+const GROK_CONFIG_TOML = join(GROK_CONFIG_DIR, "config.toml");
+// Early prototype wrote an opencode-style stub here; grok plugins are directories, so it never loaded.
+const GROK_LEGACY_PLUGIN_FILE = join(GROK_CONFIG_DIR, "plugins", "cct.js");
 
 function isCctOsExtension(entry: unknown): boolean {
   return isOwnedOsExtension(entry, OS_EXTENSION_PATH) || isOwnedOsExtension(entry, OS_PROTOTYPE_EXTENSION_PATH);
@@ -205,9 +208,11 @@ function findPidmapByProcessAncestry(): LocalIdentity | null {
   for (let i = 0; pid && i < 12; i++) {
     const start = getPidStartForPid(pid);
     if (start) {
-      const exact = join(PIDMAP_DIR, `${pid}_${start}`);
-      const identity = readPidmap(exact);
-      if (identity) return identity;
+      // grok_<pid>_<start> is grok's pidmap (kept apart from Claude's hook.sh glob).
+      for (const name of [`${pid}_${start}`, `grok_${pid}_${start}`]) {
+        const identity = readPidmap(join(PIDMAP_DIR, name));
+        if (identity) return identity;
+      }
     }
     pid = getParentPid(pid);
   }
@@ -1237,12 +1242,48 @@ function installCodex(): void {
 }
 
 function installGrok(): void {
-  mkdirSync(GROK_PLUGINS_DIR, { recursive: true });
-  backupFile(GROK_PLUGIN_FILE);
-  const stub = `export { default } from "file://${GROK_PLUGIN_PATH}";\n`;
-  writeFileSync(GROK_PLUGIN_FILE, stub, { mode: 0o644 });
-  console.log(`Added CCT grok plugin to ${GROK_PLUGIN_FILE}`);
-  console.log("CCT installed for grok-cli (global). Restart grok to activate.");
+  const cfg = readJsonFile(CONFIG_PATH);
+
+  // Hooks: busy delivery. Folder trust applies (`/hooks-trust` in grok, or --trust).
+  mkdirSync(dirname(GROK_HOOKS_FILE), { recursive: true });
+  backupFile(GROK_HOOKS_FILE);
+  const entry = { hooks: [{ type: "command", command: `bash "${HOOK_GROK_PATH}"`, timeout: 3 }] };
+  writeJsonFile(GROK_HOOKS_FILE, { hooks: { PreToolUse: [entry], Stop: [entry] } });
+  console.log(`Added grok hooks to ${GROK_HOOKS_FILE}`);
+
+  // MCP: grok also loads ~/.claude.json (Claude Code compat), where `cct` is already
+  // registered by installClaude; the server auto-detects the grok runtime from there.
+  const claudeCct = readJsonFile(GLOBAL_CLAUDE_JSON).mcpServers?.cct;
+  let toml = readTomlFile(GROK_CONFIG_TOML);
+  if (claudeCct) {
+    console.log(`MCP server 'cct' is loaded from ${GLOBAL_CLAUDE_JSON} (${claudeCct.args?.join(" ") ?? "?"}); nothing added to ${GROK_CONFIG_TOML}`);
+  } else if (toml.includes("[mcp_servers.cct]")) {
+    console.log(`MCP server 'cct' already in ${GROK_CONFIG_TOML}`);
+  } else {
+    const env = [`CCT_RUNTIME = "grok"`];
+    if (cfg.broker) env.push(`CCT_BROKER = "${cfg.broker}"`);
+    if (cfg.token) env.push(`CCT_TOKEN = "${cfg.token}"`);
+    toml += `${toml && !toml.endsWith("\n") ? "\n" : ""}\n[mcp_servers.cct]\ncommand = "npx"\nargs = ["tsx", "${SERVER_PATH}"]\nenv = { ${env.join(", ")} }\n`;
+    backupFile(GROK_CONFIG_TOML);
+    writeFileSync(GROK_CONFIG_TOML, toml);
+    console.log(`Added [mcp_servers.cct] to ${GROK_CONFIG_TOML}`);
+  }
+
+  // Status row (the visible "a DM arrived" signal). One status line per user, so never
+  // replace or duplicate one that exists: any mention of status_line leaves the file alone.
+  toml = readTomlFile(GROK_CONFIG_TOML);
+  if (/status_line/.test(toml)) {
+    console.log(`Left the existing status line in ${GROK_CONFIG_TOML}; to show CCT there, call: bash "${STATUSLINE_GROK_PATH}" < payload.json`);
+  } else {
+    backupFile(GROK_CONFIG_TOML);
+    writeFileSync(GROK_CONFIG_TOML, `${toml}${toml && !toml.endsWith("\n") ? "\n" : ""}\n[ui.status_line]\ntype = "command"\ncommand = "${STATUSLINE_GROK_PATH}"\nrefresh_interval = 2\n`);
+    console.log(`Added the CCT status line ([ui.status_line]) to ${GROK_CONFIG_TOML}`);
+  }
+
+  console.log("\nCCT installed for grok-cli (global). Restart grok sessions to activate.");
+  console.log("  Busy delivery: PreToolUse note + one Stop gate per turn (hooks need folder trust: /hooks-trust)");
+  console.log("  Idle delivery: the agent starts one persistent monitor (its CCT instructions say how; a hook reminds it once per session)");
+  console.log("  Visible signal: status row `CCT <name> · ✉ DM(n) · wake on|off`");
 }
 
 function removeCctFromToml(toml: string): string {
@@ -1299,13 +1340,48 @@ function uninstallCodex(): void {
   }
 }
 
-function uninstallGrok(): void {
-  if (existsSync(GROK_PLUGIN_FILE)) {
-    unlinkSync(GROK_PLUGIN_FILE);
-    console.log(`Removed ${GROK_PLUGIN_FILE}`);
-  } else {
-    console.log(`No CCT plugin found in ${GROK_PLUGINS_DIR}`);
+/** Drops one `[header]` table (to the next header) when its body contains `mustContain`; a blank line before it goes too. */
+function dropTomlSection(toml: string, header: string, mustContain: string): string {
+  const lines = toml.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== header) { out.push(lines[i]); continue; }
+    let end = i + 1;
+    while (end < lines.length && !/^\s*\[/.test(lines[end])) end++;
+    if (!lines.slice(i, end).join("\n").includes(mustContain)) { out.push(lines[i]); continue; }
+    if (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
+    i = end - 1;
   }
+  return out.join("\n");
+}
+
+function uninstallGrok(): void {
+  let removed = false;
+  if (existsSync(GROK_HOOKS_FILE)) {
+    if (readFileSync(GROK_HOOKS_FILE, "utf-8").includes("hook-grok.sh")) {
+      unlinkSync(GROK_HOOKS_FILE);
+      console.log(`Removed ${GROK_HOOKS_FILE}`);
+      removed = true;
+    } else {
+      console.log(`Left ${GROK_HOOKS_FILE}: it does not reference hook-grok.sh`);
+    }
+  }
+  const toml = readTomlFile(GROK_CONFIG_TOML);
+  // Section-scoped on purpose: removeCctFromToml also strips Codex-style hook blocks.
+  let cleaned = dropTomlSection(toml, "[mcp_servers.cct]", "");
+  cleaned = dropTomlSection(cleaned, "[ui.status_line]", "statusline-grok.sh");
+  if (cleaned !== toml) {
+    backupFile(GROK_CONFIG_TOML);
+    writeFileSync(GROK_CONFIG_TOML, cleaned);
+    console.log(`Removed CCT sections ([mcp_servers.cct], CCT [ui.status_line]) from ${GROK_CONFIG_TOML}`);
+    removed = true;
+  }
+  if (existsSync(GROK_LEGACY_PLUGIN_FILE) && readFileSync(GROK_LEGACY_PLUGIN_FILE, "utf-8").includes("grok-plugin.ts")) {
+    unlinkSync(GROK_LEGACY_PLUGIN_FILE);
+    console.log(`Removed ${GROK_LEGACY_PLUGIN_FILE}`);
+    removed = true;
+  }
+  if (!removed) console.log(`No CCT entries found for grok in ${GROK_CONFIG_DIR}`);
 }
 
 async function cmdUninstall(args: string[]) {
