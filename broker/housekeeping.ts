@@ -9,7 +9,7 @@ import { AWAY_AFTER_MS } from "../shared/message-rules.ts";
 import { notices } from "../shared/message-text.ts";
 import { all, get, iso, meta, now, run, tx } from "./db.ts";
 import { logError } from "./log.ts";
-import { insertMessage } from "./messages.ts";
+import { notify } from "./messages.ts";
 import { type PeerRow, findPeer, storeOffline } from "./peers.ts";
 import { endMembership } from "./pools.ts";
 import { awakeNow, awayMs, canReturn, isOnline, stateOf } from "./presence.ts";
@@ -53,7 +53,7 @@ function reportAway(): void {
       const sender = findPeer(from_id);
       if (!sender || stateOf(sender) === "gone") continue; // Nobody would read it.
       const body = notices.bounce(message_id, recipient, canReturn(recipient.session_key) ? awayMs(recipient) : null);
-      insertMessage({ pool_id: null, from_id: "system", from_name: null, body, msg_type: "bounce", to_id: from_id }, [from_id]);
+      notify(from_id, "bounce", body);
     }
   });
   for (const { id, last_seen } of away) looked.set(id, last_seen);

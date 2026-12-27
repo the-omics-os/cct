@@ -18,7 +18,7 @@ export function openDb(path: string): void {
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON");
 }
 
-type Params = SQLInputValue[] | [Record<string, SQLInputValue>, ...SQLInputValue[]];
+export type Params = SQLInputValue[] | [Record<string, SQLInputValue>, ...SQLInputValue[]];
 const statements = new Map<string, StatementSync>();
 
 function statement(sql: string): StatementSync {
