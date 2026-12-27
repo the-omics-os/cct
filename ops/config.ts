@@ -92,8 +92,9 @@ export async function configCommand(args: readonly string[]): Promise<void> {
   }
   if (action === "rm" || action === "unset") {
     if (!key) throw new Fail("Usage: cct config rm <key>");
+    const present = Object.hasOwn(readConfig(), key);
     editConfig((config) => { delete config[key]; });
-    console.log(`Removed ${key}`);
+    console.log(present ? `Removed ${key}` : `${key} is not set`);
     return;
   }
   throw new Fail(USAGE);

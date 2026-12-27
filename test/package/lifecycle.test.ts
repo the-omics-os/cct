@@ -77,6 +77,19 @@ try {
   r = run("kill");
   check("a broker of the 0.2.x shape is stopped", r.code === 0 && !listeners().length, r.all);
 
+  stub({ old: true });
+  run("start");
+  const besides = join(work, "their", "v6", "broker.ts");
+  mkdirSync(join(work, "their", "v6"));
+  writeFileSync(besides, `require("node:http").createServer().listen(${port}, "::1", () => console.log("up"));`);
+  const beside = spawn(process.execPath, [besides], { env: b.env, stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((ok) => beside.stdout.once("data", ok));
+  r = run("kill");
+  check("two programs on one port: none is stopped on a guess", r.code === 1 && r.err.includes("Several programs listen") && listeners().length === 2, r.all);
+  beside.kill("SIGKILL");
+  await until("one broker is left", () => listeners().length === 1);
+  run("kill");
+
   // --- restart ---
   stub({});
   r = run("restart");

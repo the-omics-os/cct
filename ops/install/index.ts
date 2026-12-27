@@ -3,12 +3,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CODEX_HOME } from "../../shared/constants.ts";
+import { CODEX_HOME, INSTALL_PATH } from "../../shared/constants.ts";
 import { HOOK_LINK, IS_CHECKOUT, PKG_ROOT } from "../../shared/paths.ts";
 import { Fail } from "../files.ts";
 import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
-import { carryOut, pointHookLink, prepareFolders, record, type Context, type Runtime } from "./common.ts";
+import { carryOut, jsonAt, pointHookLink, prepareFolders, record, type Context, type Runtime } from "./common.ts";
 import { grok, grokDir } from "./grok.ts";
 import { findOsPackage, os } from "./os.ts";
 
@@ -40,6 +40,7 @@ export function install(command: "install" | "uninstall", args: readonly string[
     dir: stable ? HOOK_LINK : PKG_ROOT,
     selected: named.length ? named : detected(),
   };
+  jsonAt(INSTALL_PATH); // written last, so a damaged one has to stop us now
   if (installing && !dryRun) {
     prepareFolders();
     if (stable) pointHookLink();

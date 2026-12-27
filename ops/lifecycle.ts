@@ -69,7 +69,7 @@ interface Running { pid: number; health?: HealthResponse }
  * The CCT broker that holds the port, or null if nothing does. Anything else is never signalled: the command line of the
  * process and its answer must both say that it is a broker.
  */
-async function findBroker(port: number, client: BrokerClient): Promise<Running | null> {
+export async function findBroker(port: number, client: BrokerClient): Promise<Running | null> {
   const probe = await probeBroker(client);
   const health = probe.state === "up" ? probe.health : undefined;
   let pids = listeners(port);
@@ -87,8 +87,12 @@ async function findBroker(port: number, client: BrokerClient): Promise<Running |
     if (!/\/(broker\.ts|dist\/broker\.js)(\s|$)/.test(command)) throw stranger(pid, command);
     return { pid, command };
   });
-  // Two brokers can hold the port on different addresses; the one that answers comes first.
-  const { pid, command } = found.find((f) => f.pid === health?.pid) ?? found[0];
+  // Two programs can hold the port on different addresses. Brokers of 0.2.x do not say which of them answered.
+  const answering = found.find((f) => f.pid === health?.pid);
+  if (!answering && found.length > 1) {
+    throw new Fail(`Several programs listen on port ${port} (PIDs ${pids.join(", ")}), and it is not clear which one answers. Nothing stopped.`);
+  }
+  const { pid, command } = answering ?? found[0];
   const noted = brokerFile();
   const verified = health
     ? health.service === "cct-broker" ? health.pid === pid

@@ -11,15 +11,16 @@ import { Fail } from "./files.ts";
 import { localIdentity } from "./identity.ts";
 import { adapterDir, OS_EXTENSION, OS_WRAPPER } from "./install/os.ts";
 
-const client = new BrokerClient();
-const CLI = { peer_id: "cli" };
+export const client = new BrokerClient();
+export const CLI = { peer_id: "cli" };
 
-function data<T>(answer: Answer<T>): T {
+export function data<T>(answer: Answer<T>): T {
   if (!answer.ok) throw new Fail(`Error: ${answer.error}`);
   return answer.data;
 }
 
-async function broker(): Promise<HealthResponse & { old: boolean }> {
+/** The running broker, or the message that there is none. */
+export async function broker(): Promise<HealthResponse & { old: boolean }> {
   try {
     const health = data(await client.get("/health", { timeoutMs: 2_000 }));
     return { ...health, old: !health.protocol };

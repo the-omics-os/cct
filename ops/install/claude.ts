@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { installArgs, nodeCommand } from "../../shared/paths.ts";
 import { readText, type Edit } from "../files.ts";
 import { jsonEdit } from "../json-edit.ts";
-import { jsonAt, reportForeign, rowsOf, setJsonHooks, withoutCopies, type Change, type Context, type Notes } from "./common.ts";
+import { jsonAt, reportForeign, rowsOf, runsServer, setJsonHooks, withoutCopies, type Change, type Context, type Notes } from "./common.ts";
 import { grokHooksFile } from "./grok.ts";
 
 export function claudePaths(project: boolean) {
@@ -45,6 +45,7 @@ export function claude(context: Context): Change {
     value.mcpServers = {
       ...value.mcpServers,
       cct: {
+        ...(runsServer(previous) ? previous : {}), // for example a time limit that the user set
         type: "stdio",
         command: nodeCommand(),
         args: installArgs("server"),

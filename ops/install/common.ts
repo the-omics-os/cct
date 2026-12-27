@@ -93,11 +93,13 @@ export function withoutCopies(env: Record<string, string>, path: string, notes: 
   return next;
 }
 
+/** Does an MCP entry start a CCT server? */
+export const runsServer = (entry: any): boolean => Array.isArray(entry?.args)
+  && entry.args.some((arg: unknown) => typeof arg === "string" && /(^|\/)server\.(ts|js)$/.test(arg));
+
 /** A foreign program under our name is replaced, but never silently. */
 export function reportForeign(previous: any, path: string, notes: Notes): void {
-  if (!previous) return;
-  const args: unknown[] = Array.isArray(previous.args) ? previous.args : [];
-  if (args.some((arg) => typeof arg === "string" && /(^|\/)server\.(ts|js)$/.test(arg))) return;
+  if (!previous || runsServer(previous)) return;
   notes.push(`Replaced the "cct" entry of ${path}, which named another program: ${JSON.stringify({ ...previous, env: undefined })}`);
 }
 

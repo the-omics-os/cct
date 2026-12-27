@@ -41,7 +41,7 @@ try {
     { matcher: "Bash", hooks: [{ type: "command", command: "bash /opt/y/my-hook.sh" }, { type: "command", command: 'bash "/old/cct/hook.sh"' }] },
     { matcher: "", hooks: [{ type: "command", command: "bash /opt/z/hook.sh" }] }] },
     permissions: { allow: ["mcp__cct__cct_whoami"] } };
-  const userJson = { numStartups: 3, mcpServers: { other: { command: "x" }, cct: { type: "stdio", command: "npx", args: ["tsx", "/old/cct/server.ts"], env: { KEEP: "1", CCT_TOKEN: "s".repeat(20), CCT_BROKER: "http://elsewhere:1" } } } };
+  const userJson = { numStartups: 3, mcpServers: { other: { command: "x" }, cct: { type: "stdio", command: "npx", args: ["tsx", "/old/cct/server.ts"], timeout: 60000, env: { KEEP: "1", CCT_TOKEN: "s".repeat(20), CCT_BROKER: "http://elsewhere:1" } } } };
   h.write(".claude/settings.json", JSON.stringify(foreign, null, 2) + "\n");
   h.write(".claude.json", JSON.stringify(userJson, null, 2));
   h.write(".cct/config.json", JSON.stringify({ token: "s".repeat(20) }));
@@ -52,7 +52,7 @@ try {
   r = cli(a, ["install", "--claude"], h.env);
   const server = h.json(".claude.json").mcpServers.cct;
   check("the entry runs the built server with node", r.code === 0 && server.args.join() === join(a, "dist/server.js") && server.command.endsWith("node"), r.all);
-  check("a copy of the token goes, a different address stays and is reported", server.env.KEEP === "1" && !("CCT_TOKEN" in server.env)
+  check("a copy of the token goes, a different address stays and is reported", server.env.KEEP === "1" && server.timeout === 60000 && !("CCT_TOKEN" in server.env)
     && server.env.CCT_BROKER === "http://elsewhere:1" && r.out.includes("Kept CCT_BROKER"), r.all);
   check("hook lines name the stable link", readlinkSync(h.at(".cct/current")) === a
     && commands(h.json(".claude/settings.json")).includes(`/bin/bash "${h.at(".cct/current/wait.sh")}" --hook`), r.all);
@@ -81,6 +81,11 @@ try {
   check("uninstall gives the foreign hooks back", JSON.stringify(h.json(".claude/settings.json")) === JSON.stringify(expected), h.read(".claude/settings.json"));
   check("uninstall removes only the cct server", JSON.stringify(h.json(".claude.json")) === JSON.stringify({ numStartups: 3, mcpServers: { other: { command: "x" } } }), h.read(".claude.json"));
   check("uninstall forgets the wake hook, and the configuration was backed up", !wakes(h, h.at("any")) && h.backups(".claude.json").length > 0);
+
+  h = home();
+  h.write(".cct/install.json", "{");
+  r = cli(a, ["install", "--claude"], h.env);
+  check("a damaged install.json stops before anything is written", r.code === 1 && r.err.includes("install.json") && !existsSync(h.at(".claude.json")), r.all);
 
   // --- the wake hook of a project ---
   h = home();
