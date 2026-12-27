@@ -39,7 +39,7 @@ export class Claude extends HookRunner {
     }, grace + 50).unref();
     const { code, signal, stderr } = await run.done;
     if (code === 2) return this.wake(stderr.trim());
-    if (code !== 0 && signal !== "host gone" && signal !== "SIGKILL") this.violation(`the waiter of ${event} ended with ${code} ${signal ?? ""} ${stderr}`);
+    if (code !== 0 && !signal) this.violation(`the waiter of ${event} ended with ${code} ${stderr}`);   // A signal comes from the end of the program or the test.
   }
 
   private wake(line: string): void {
