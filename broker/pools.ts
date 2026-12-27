@@ -281,6 +281,10 @@ type ClaimRow = Omit<Claim, "owner_name">;
 const claimOf = (poolId: string, task: string): ClaimRow | undefined =>
   get<ClaimRow>("SELECT task, owner_id, claimed_at, done_at FROM pool_claims WHERE pool_id = ? AND task_key = ?", poolId, taskKey(task));
 
+/** In a full pool a new claim takes the place of the task that was finished first: only its owner could unclaim that. False: none is finished. */
+const dropOldestDone = (poolId: string): boolean => !!run(
+  "DELETE FROM pool_claims WHERE rowid = (SELECT rowid FROM pool_claims WHERE pool_id = ? AND done_at IS NOT NULL ORDER BY done_at, rowid LIMIT 1)", poolId);
+
 function taskOf(body: Body): string {
   if (!isTaskName(body.task)) throw new Refused("bad_task", refusals.bad_task);
   return body.task.trim();
@@ -293,7 +297,7 @@ export function poolClaim(body: Body): ClaimResponse {
     const pool = poolFor(required(body, "pool_name", "string"), me.id), others = claimsOf(pool.id), old = claimOf(pool.id, task);
     const owner = old && findPeer(old.owner_id), mine = !!old && old.owner_id === me.id && !old.done_at;
     const free = !!old && !mine && (!!old.done_at || !owner || awayMs(owner) >= AWAY_AFTER_MS), taken = !old || takeover && free;
-    if (!old && others.length >= MAX_CLAIMS) throw new Refused("too_many_claims", refusals.too_many_claims);
+    if (!old && others.length >= MAX_CLAIMS && !dropOldestDone(pool.id)) throw new Refused("too_many_claims", refusals.too_many_claims);
     if (taken) {
       run(`INSERT INTO pool_claims (pool_id, task_key, task, owner_id, claimed_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(pool_id, task_key) DO UPDATE SET owner_id = excluded.owner_id, claimed_at = excluded.claimed_at, done_at = NULL`,

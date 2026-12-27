@@ -141,13 +141,20 @@ console.log("--- The owner goes");
 
 console.log("--- Limits");
 {
-  const count = rows().length;
+  const count = rows().length, finished = () => rows().filter(({ done_at }) => done_at).map(({ task }) => task);
+  for (const task of finished()) await claim(lead, task, { takeover: true });
   tx(() => { for (let i = count; i < 199; i++) run("INSERT INTO pool_claims (pool_id, task_key, task, owner_id, claimed_at) VALUES (?, ?, ?, ?, ?)", team, `t${i}`, `t${i}`, lead.id, iso()); });
   check("200 claims in a pool", (await claim(dev, "last")).data.new && rows().length === 200);
   check("not one more", (await claim(dev, "too many")).code === "too_many_claims" && (await claim(dev, "too many")).error === "This pool has 200 claims. Unclaim old ones first.");
   check("those that exist still answer", !(await claim(dev, "last")).data.new && !(await claim(dev, "t150")).data.claimed);
   await unclaim(dev, "last");
   check("one less makes room", (await claim(dev, "too many")).data.new);
+  // Finished ones make room by themselves, beginning with the one that was finished first. Only their owner could unclaim them.
+  for (const task of ["t160", "t150"]) { await unclaim(lead, task, { done: true }); broker.clock.advance(1_000); }
+  const next = await claim(dev, "after 200");
+  check("a new claim takes the place of the oldest finished one", next.data?.new === true && finished().join() === "t150" && rows().length === 200, JSON.stringify(next));
+  check("a refused one takes none", (await claim(ops, "after 200")).data.claimed === false && finished().join() === "t150");
+  check("then of the next, and with 200 open ones there is no more room", (await claim(dev, "after 201")).data?.new === true && !finished().length && (await claim(dev, "after 202")).code === "too_many_claims");
   const second = (await dev.post("/pool/create", { name: "second" })).data.pool_id;
   check("each pool has its own", (await claim(dev, "last", { pool_name: "second" })).data.new && get<{ n: number }>("SELECT COUNT(*) AS n FROM pool_claims WHERE pool_id = ?", second)!.n === 1);
 }
