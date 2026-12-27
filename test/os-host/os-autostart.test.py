@@ -12,18 +12,19 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
 
+sys.dont_write_bytecode = True
+from installed import installed  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
-NODE = shutil.which("node")
-OS_BIN = os.environ.get("CCT_OS_BIN") or shutil.which("os")
-ADAPTER = Path(os.environ["CCT_OS_ADAPTER"]).resolve()
+NODE, OS_BIN, ADAPTER = installed()
 PORT = int(os.environ.get("CCT_OS_TEST_PORT", "17934"))
 with socket.socket() as probe:
     probe.bind(("127.0.0.1", PORT))
@@ -277,11 +278,13 @@ try:
     before_calls = len(s.calls())
     broker.terminate()
     broker.wait(timeout=10)
+    # From here on: the session starts a broker by itself, often before this test does. Its next request can wait there for
+    # 50 s, and a sign of life is stored only when a request begins or ends.
+    stopped_at = int(time.time() * 1000)
     time.sleep(2)
-    restarted_at = int(time.time() * 1000)
     broker = start_broker()
     wait(lambda: s.peers() and datetime.fromisoformat(s.peers()[0]["last_seen"]).timestamp() * 1000
-         >= restarted_at, timeout=40)
+         >= stopped_at, timeout=40)
     check("broker restart recovers without a tool call",
           s.peers()[0]["id"] == peer["id"] and len(s.calls()) == before_calls)
     s.snapshot("broker-recovered")
