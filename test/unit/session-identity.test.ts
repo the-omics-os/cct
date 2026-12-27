@@ -234,6 +234,7 @@ test("the agent hears once that its ID changed, if it has seen the old one", asy
   const before = self.id;
   go(adapter, "b");
   await identity.follow();
+  await tools.call("cct_check_messages", {}, { requestId: 2, signal: AbortSignal.abort() });   // nobody sees this answer
   assert.match(await call("cct", { action: "summary", text: "x" }), new RegExp(`^Your CCT ID changed from ${before} to ${self.id}\\.\nSummary updated\\.$`));
   assert.doesNotMatch(await call("cct_check_messages"), /changed/);
 });

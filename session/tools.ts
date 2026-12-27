@@ -205,7 +205,7 @@ export class Tools {
       await this.loop.ready();
       const text = await run(request, role), { me } = this.loop.identity;
       const changed = me && this.seenId && this.seenId !== me.id ? `${idChanged(this.seenId, me.id)}\n` : "";
-      if (me && (changed || text.startsWith("you: "))) this.seenId = me.id;
+      if (me && !request.signal.aborted && (changed || text.startsWith("you: "))) this.seenId = me.id;
       return answer(changed + text);
     } catch (error) {
       return answer(this.errorText(error, name === SEND_TOOL.name || (args as Args)?.action === "send"), true);
