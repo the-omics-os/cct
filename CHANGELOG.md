@@ -38,6 +38,10 @@ changed, so expect one full prompt-cache miss at the first request of each resum
   releases.
 - `cct kill` stops only a process that is verified as a CCT broker.
 
+### Fixed
+
+- `cct install --project` writes the server into `.mcp.json`. It used `./.claude.json` before, where Claude Code never looks.
+
 ### Removed
 
 - Release votes and the idle throttle, and the messages "joined", "left", "disconnected" and "reconnected".
