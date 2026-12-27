@@ -244,7 +244,8 @@ export class Tools {
     const { identity, state, runtime } = this.loop;
     if (role === "subagent" && state.unread.total) return mainAgentReads(state.unread.total);
     if (role === "subagent") return checkText(identity.me!, { messages: [], waiting: 0, set_aside: [] });
-    const text = await this.loop.inbox.check(requestId, signal), note = runtime.checkNote?.(identity.wasOld);
+    const text = await this.loop.inbox.check(requestId, signal);
+    const note = signal.aborted ? undefined : runtime.checkNote?.(identity.wasOld);   // it comes only once
     return note ? `${text}\n${note}` : text;
   }
 
