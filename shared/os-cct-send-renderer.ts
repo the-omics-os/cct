@@ -44,7 +44,7 @@ const SENT = /^(Your CCT ID changed [^\n]*\n)?Sent #[1-9]\d* to [^\n]+?\.(?= (?:
 /** What follows the exact confirmation of the server, null without one. */
 function confirmed(send: Send, text: string): string | null {
   const sent = SENT.exec(text);
-  if (sent) return (sent[1] ?? "") + sent[2].trim();
+  if (sent) return ((sent[1] ?? "") + sent[2].trim()).trim();
   const expected = confirmation(send, text), suffix = expected && text.startsWith(expected) ? text.slice(expected.length) : null;
   return suffix === "" || suffix?.startsWith("\n\n⚠️ WARNING:") ? suffix.trim() : null;
 }

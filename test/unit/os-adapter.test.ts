@@ -206,6 +206,12 @@ test("old broadcasts that the broker set aside wait for a check and are counted 
   await s.told();
   assert.equal(s.feed.held, 0, "read somewhere else");
 });
+test("the extension learns from both files that the broker is remote", async () => {
+  const s = new Session();
+  s.client.remote = true;
+  await s.told();
+  assert.deepEqual([s.feed.localBroker, s.notify.localBroker], [false, false]);
+});
 test("no answer: what is known stays in the feed, and the next look asks again", async () => {
   const s = new Session();
   s.unread = [message(1)];
