@@ -19,7 +19,8 @@ function measure(argv: string[], input = "", more: Record<string, string> = {}, 
   let spoke = 0;
   for (let i = 0; i < RUNS; i++) {
     before(i);
-    const began = performance.now(), { stdout } = spawnSync("/bin/bash", argv, { input, env: { ...env, ...more } });
+    // Node's spawnSync sometimes forgets to close a long input (1 of 5,000 on macOS, with any script): do not wait for ever.
+    const began = performance.now(), { stdout } = spawnSync("/bin/bash", argv, { input, env: { ...env, ...more }, timeout: 2_000 });
     times.push(performance.now() - began);
     if (stdout.length) spoke++;
   }
