@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { DatabaseSync } from "node:sqlite";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CCT_COMPACT_ACTIONS, type CompactActionDefinition } from "../../shared/constants.ts";
 import {
@@ -307,23 +306,27 @@ async function compactIntegration() {
     assert.match(await call({ action: "send", to: `${owner.id}/not-${owner.name}`, message: "must not deliver" }), /not found/);
     const members = await post("/pool/status", { pool_name: pool });
     assert.ok(members.members.some((member: any) => member.peer_id === owner.id), "invite must create owner membership");
-    const delivered = await post("/message/poll", { peer_id: owner.id });
+    const delivered = (await post("/message/peek", { peer_id: owner.id, peer_secret: owner.secret })).messages;
     for (const expected of [sent, directed, dm, pairIdName, pairNameId, pairDirected]) assert.ok(delivered.some((message: any) => message.body === expected), `compact send did not deliver ${expected}`);
 
     // Preserve established stale-recipient and ambiguous-prefix handling through compact actions.
-    const registerPeer = async (name: string) => post("/register", { pid: process.pid, pid_start: `${Date.now()}-${Math.random()}`, host_pid: process.pid, host_pid_start: `${Date.now()}-${Math.random()}`, runtime: "claude", session_key: `compact-extra-${name}-${start}`, cwd: process.cwd(), name, name_is_explicit: true });
+    const registerPeer = async (name: string) => {
+      const pid_start = `${Date.now()}-${Math.random()}`;
+      return { pid_start, ...await post("/register", { pid: process.pid, pid_start, host_pid: process.pid, host_pid_start: `${Date.now()}-${Math.random()}`, runtime: "claude", session_key: `compact-extra-${name}-${start}`, cwd: process.cwd(), name, name_is_explicit: true }) };
+    };
     await registerPeer(`ambig-${start}-alpha`);
     await registerPeer(`ambig-${start}-alpine`);
     const ambiguous = await client.callTool({ name: "cct", arguments: { action: "send", to: `ambig-${start}-al`, message: "must not deliver" } }) as any;
     assert.match(String(ambiguous.content?.[0]?.text ?? ""), /Ambiguous match/);
     const stale = await registerPeer(`stale-compact-${start}`);
-    const db = new DatabaseSync(process.env.CCT_DIR + "/cct.db");
-    db.prepare("UPDATE peers SET last_seen=? WHERE id=?").run(new Date(Date.now() - 3600_000).toISOString(), stale.id);
+    const staleAuth = { peer_id: stale.id, peer_secret: stale.secret };
+    await post("/pool/join", { ...staleAuth, pool_name: joinPool });
+    // Offline is who said goodbye or was silent for 45 s; the time in the database does not decide. The list shows offline pool members.
+    await post("/unregister", { ...staleAuth, pid: process.pid, pid_start: stale.pid_start });
     const peersText = await call({ action: "peers" });
     assert.match(peersText, new RegExp(`stale-compact-${start}`));
     const staleSend = await call({ action: "send", to: stale.name, message: `stale-dm-${start}` });
     assert.match(staleSend, /WARNING: 1 recipient/);
-    db.close();
 
     console.log("  PASS: compact MCP integration (status identity/member pairs; pool, directed and DM effects; stale and ambiguous recipients)");
     passed++;
