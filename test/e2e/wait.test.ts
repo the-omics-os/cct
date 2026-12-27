@@ -268,6 +268,10 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 11 });
     t.same("a burst: one line", await t.end(q), `0|${line(11, short, "DM:2")}|`);
     t.same("  and the waiter of the last Stop stays silent", await t.after(w, 2_500), "waits");
+    t.files.write("told", "");
+    const killed = t.start(["--max", "9"], "");
+    await until("it has noted the message", () => t.files.text("told") === "11", 5_000);
+    t.same("a signal in that second: it said nothing, so the tool hook does", `${await t.stop(killed)} ${(await t.hook("PreToolUse")).slice(0, 18)}`, "0|| refuse: CCT: 2 unr");
     for (const args of [["--foo"], ["--max"], ["--max", "x"], ["7"], ["--follow"]]) t.same(`${args.join(" ")}: 64`, await t.end(t.start(args, "")), USAGE);
     t.files.read();
     const before = t.files.fifos.length, g = t.start([], "", { env: { CCT_WAIT_GRACE: "2" } });
@@ -289,7 +293,8 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
 
   ["the monitor of grok", async (t) => {
     let text = "";
-    const w = t.a.agent.run([t.shell, join(REPO, "wait.sh"), "--follow"], { env: { CCT_WAIT_TICK: "1" }, output: (name, more) => { if (name === "stdout") text += more; } });
+    // The limit is only for the waiter of a hook, which Claude Code would end.
+    const w = t.a.agent.run([t.shell, join(REPO, "wait.sh"), "--follow"], { env: { CCT_WAIT_TICK: "1", CCT_WAIT_LIMIT: "1" }, output: (name, more) => { if (name === "stdout") text += more; } });
     await until("it waits", () => t.files.fifos.length);
     t.same("a second one leaves", await t.end(t.start(["--follow"], "")), "0|CCT: a monitor already runs.|");
     t.files.deliver({ id: 7 });
@@ -331,6 +336,18 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 7 });
     const began = performance.now();
     t.same("and answers", `${await t.end(p)} ${performance.now() - began < 4_000}`, `0|${line(7, "cct_check_messages")}| true`);
+  }],
+
+  ["folders with spaces and signs", async (t) => {
+    const root = join(box.root, `a b's $x [${t.a.pid}]*`), files = new SessionFiles(join(root, "c d"), "claude", t.a.pid);
+    for (const name of ["hook.sh", "wait.sh", "hook-common.sh"]) copyFileSync(join(REPO, name), join(root, name));
+    files.deliver({ id: 7 });
+    const go = async (script: string, event: string, ...args: string[]) => t.a.agent.run([t.shell, join(root, script), ...args], { input: JSON.stringify(t.input(event, { tool_name: "Bash" })), env: { CCT_DIR: join(root, "c d"), CCT_WAIT_TICK: "1" } }).done;
+    t.same("the tool hook", saw(await go("hook.sh", "PreToolUse")).slice(0, 18), "refuse: CCT: 1 unr");
+    files.write("told", "");
+    t.same("the waiter, which leaves no fifo", `${out(await go("wait.sh", "Stop", "--hook"))} ${files.fifos.length}`, `${wake(7)} 0`);
+    t.same("cct wait", out(await go("wait.sh", "Stop")), `0|${line(7, "cct_check_messages")}|`);
+    rmSync(root, { recursive: true });
   }],
 
   ["the script is replaced", async (t) => {

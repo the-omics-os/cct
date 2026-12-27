@@ -70,7 +70,8 @@ fi
 if [ "$MODE" != plain ]; then
   get "$K.waiter"; if alive "$G" && [ -p "$K.$G.fifo" ]; then [ "$MODE" = hook ] || say "CCT: a monitor already runs."; exit 0; fi
 fi
-FIFO="$K.$$.fifo"; trap 'rm -f "$FIFO"' EXIT; trap 'exit 0' TERM INT HUP
+FIFO="$K.$$.fifo"; OWED=-                                       # OWED: noted as told, but not said yet
+trap 'rm -f "$FIFO"; get "$K.told"; [ "$G" = "$OWED" ] && clear "$K.told"' EXIT; trap 'exit 0' TERM INT HUP
 mkfifo "$FIFO" 2>/dev/null || [ -p "$FIFO" ] && exec 3<>"$FIFO"   # the server writes a line into it at every change
 [ "$MODE" = plain ] || put "$K.waiter" "$$"
 
@@ -88,16 +89,17 @@ SEEN=$SECONDS; AG=""; AT=$SECONDS
 while :; do
   alive "$H" || { [ "$MODE" = plain ] && exit 1; exit 0; }
   mine || exit 0
-  [ "$MODE" != plain ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; exit 0; }   # before Claude Code ends it
+  [ "$MODE" = hook ] && [ "$SECONDS" -ge "$LIMIT" ] && { rm -f "$K.waiter"; exit 0; }   # before Claude Code ends it
   if due; then
-    [ "$MODE" = plain ] && tell "$BID"                         # at once: the waiter of this session must stay silent
+    [ "$MODE" = plain ] && { OWED=$BID; tell "$BID"; }          # at once: the waiter of this session must stay silent
     sleep 1                                                    # collects a burst; a check, a hook or Esc can come first
     if due; then
       tell "$BID" || [ "$MODE" = plain ] || exit 0             # full disk: better silent than a turn after every turn
       M="New CCT mail, not an error: message #$WID arrived ($LABEL). Read it with the tool $TOOL."
       [ "$MODE" = hook ] && { printf '%s\n' "$M" >&2; exit 2; }
-      say "$M"; [ "$MODE" = plain ] && exit 0
+      say "$M"; OWED=-; [ "$MODE" = plain ] && exit 0
     fi
+    OWED=-
   fi
   if [ $((SECONDS - SEEN)) -ge "$GRACE" ]; then
     [ "$MODE" = plain ] || rm -f "$K.waiter"
