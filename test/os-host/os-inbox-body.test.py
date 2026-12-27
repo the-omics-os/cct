@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-# test: cases --case idle; --case error; --case abort; --case busy; --case burst; --case settle; --case pool
+# test: cases --case idle; --case error; --case abort; --case busy; --case burst; --case settle; --case pool; --case host-retry; --case crash; --case switch
 """Private installed-os DM body acceptance; never calls cct_check_messages.
 
 Default: idle body -> held synthetic response (SQLite still unread) -> success ->
 receipt/SQLite ack; second DM; duplicate polls and quiet interval. Extra cases:
 error (same-DM automatic retry), abort (no unsolicited restart; human recovery), busy,
-burst and settle-boundary arrivals, pool (which pool messages may start or extend a run).
+burst and settle-boundary arrivals, pool (which pool messages may start or extend a run),
+host-retry (os repeats a failed request itself), crash (broker and MCP server are killed while
+the model answers), switch (mail for a session that is not open).
 Every case ends with two checks of the whole run: no request holds a body twice, and each request
 only adds to the one before it, so the prompt cache of a real model would hold.
 All inference is in-process synthetic. Evidence is retained in /private/tmp.
@@ -131,8 +133,8 @@ class Harness:
         rows = self.db("SELECT id,runtime,session_key,pid FROM peers WHERE host_pid=? AND status='active'", (self.host.pid,))
         return rows[0] if rows else None
 
-    def read_at(self, ident):
-        rows = self.db("SELECT read_at FROM message_recipients WHERE peer_id=? AND message_id=?", (self.peer_id, ident))
+    def read_at(self, ident, peer=None):
+        rows = self.db("SELECT read_at FROM message_recipients WHERE peer_id=? AND message_id=?", (peer or self.peer_id, ident))
         assert len(rows) == 1, (ident, rows)
         return rows[0][0]
 
@@ -152,7 +154,7 @@ class Harness:
                        "WHERE r.peer_id=? AND m.body=?", (self.peer_id, body))
         assert len(rows) == 1, result
         ident = rows[0][0]
-        self.sent.append({"id": ident, "body": body, "at": time.time()})
+        self.sent.append({"id": ident, "body": body, "at": time.time(), "peer": self.peer_id})
         assert self.read_at(ident) is None
         return ident
 
@@ -196,9 +198,9 @@ class Harness:
     def requests(self):
         return self.events("provider_request")
 
-    def whole_run(self):
+    def whole_run(self, requests=None):
         """What costs money without being seen: a body that stands twice in a request, and a request that changes what the last one held."""
-        requests = self.requests()
+        requests = requests or self.requests()
         self.require("no request holds a body twice", all(sum(text.count(sent["body"]) for text in e["texts"]) <= 1
                                                           for e in requests for sent in self.sent))
         history = [[json.dumps(m, sort_keys=True) for m in e["context"]["messages"]] for e in requests]
@@ -260,7 +262,8 @@ class Harness:
         extension = RUNTIME / os.environ.get("CCT_INBOX_EXTENSION", "os-extension.ts")
         extensions = [str(extension), str(loaded), str(FIXTURE)]
         (self.agent / "settings.json").write_text(json.dumps({"defaultProvider": "inbox-body-local", "defaultModel": "local",
-            "defaultProjectTrust": "never", "compaction": {"enabled": False}, "retry": {"enabled": False},
+            "defaultProjectTrust": "never", "compaction": {"enabled": False},
+            "retry": {"enabled": self.args.case == "host-retry", "maxRetries": 1, "baseDelayMs": 500},
             "extensions": extensions, "packages": []}))
         (self.agent / "mcp.json").write_text(json.dumps({"mcpServers": {"cct": {
             "command": node, "args": ["--import", str(loader), str(RUNTIME / "server.ts")],
@@ -303,6 +306,27 @@ class Harness:
         self.quiet(2.3, 0)
         self.require("quiet startup without user prompt", not self.rpc("agent_start"))
 
+    def stop_broker(self):
+        if self.broker and self.broker.poll() is None:
+            self.broker.terminate()
+            try:
+                self.broker.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                self.broker.kill()
+                self.broker.wait(timeout=4)
+        # After a crash the session has started another one, which outlives it.
+        pid = (json_file(self.cct / "broker.json") or {}).get("pid")
+        if pid and self.broker and pid != self.broker.pid:
+            for number in (15, 9):
+                try:
+                    os.kill(pid, number)
+                    end = time.monotonic() + 6
+                    while time.monotonic() < end:
+                        os.kill(pid, 0)
+                        time.sleep(.1)
+                except ProcessLookupError:
+                    break
+
     def close(self):
         self.observe()
         if self.host and self.host.poll() is None:
@@ -316,23 +340,21 @@ class Harness:
                 except subprocess.TimeoutExpired:
                     self.host.kill()
                     self.host.wait(timeout=4)
-        if self.broker and self.broker.poll() is None:
-            self.broker.terminate()
-            try:
-                self.broker.wait(timeout=6)
-            except subprocess.TimeoutExpired:
-                self.broker.kill()
-                self.broker.wait(timeout=4)
+        self.stop_broker()
         for handle in self.handles:
             handle.close()
         active = self.db("SELECT COUNT(*) FROM peers WHERE host_pid=? AND status='active'", (self.host.pid,))[0][0] if self.host else None
         cleanup = {"host_exit": self.host.returncode if self.host else None,
                    "broker_exit": self.broker.returncode if self.broker else None, "active_owned_peers": active,
                    "pidmaps_remaining": sorted(p.name for p in (self.cct / "pidmaps").glob("*"))}
-        cleanup_ok = cleanup == {"host_exit": 0, "broker_exit": 0, "active_owned_peers": 0, "pidmaps_remaining": []}
+        expected = {"host_exit": 0, "broker_exit": 0, "active_owned_peers": 0, "pidmaps_remaining": []}
+        if self.args.case == "crash":
+            # The killed server said no goodbye. Its connection counts for 45 s, so the peer and its files stay that long.
+            expected = {"host_exit": 0, "broker_exit": -9, "active_owned_peers": 1, "pidmaps_remaining": ["os_" + self.marker["sessionId"]]}
+        cleanup_ok = cleanup == expected
         receipt = {"passed": self.passed and cleanup_ok, "case": self.args.case, "failure": self.failure,
                    "checks": self.checks, "sent": self.sent, "cleanup": cleanup,
-                   "read_at": {str(m["id"]): self.read_at(m["id"]) for m in self.sent},
+                   "read_at": {str(m["id"]): self.read_at(m["id"], m.get("peer")) for m in self.sent},
                    "provider_requests": len(self.events("provider_request")),
                    "evidence_dir": str(self.root), "sidecar_snapshots": self.sidecars}
         (self.root / "receipt.json").write_text(json.dumps(receipt, indent=2))
@@ -386,10 +408,86 @@ def pool(h):
     h.quiet(h.args.quiet_seconds, 5)
 
 
+def host_retry(h):
+    body = "body-retried-by-the-host-3d"
+    ident = h.dm(body)
+    first = h.request(1, [body])
+    # os repeats the first failure itself, once. After the second one the extension tries again.
+    for number in (1, 2):
+        (h.control / "error-once").write_text("overloaded_error: synthetic")
+        h.release(number)
+        h.require("the repeated request is the same", h.request(number + 1, [body])["texts"] == first["texts"])
+        h.quiet(4.2, number + 1, [ident])
+    h.require("only the first repetition was the host's own", len(h.rpc("auto_retry_start")) == 1)
+    h.release(3)
+    h.until("the message is read", lambda: h.read_at(ident))
+    h.quiet(h.args.quiet_seconds, 3)
+
+
+def crash(h):
+    """The model answers while nobody can take the receipt."""
+    body, server = "body-answered-during-a-crash-5b", h.peer()[3]
+    ident = h.dm(body)
+    h.request(1, [body])
+    h.broker.kill()
+    h.broker.wait(timeout=4)
+    os.kill(server, 9)
+    h.release(1)
+    h.until("the answer", lambda: h.events("provider_finish"))
+    h.until("a new server", lambda: h.peer() and h.peer()[3] != server, seconds=90)
+    h.require("same peer after the crash", h.peer()[0] == h.peer_id)
+    h.until("the message is read", lambda: h.read_at(ident))
+    h.quiet(h.args.quiet_seconds, 1)
+    body = "body-after-the-crash-6c"
+    ident = h.dm(body)
+    h.request(2, [body])
+    h.release(2)
+    h.until("the next message is read", lambda: h.read_at(ident))
+    h.quiet(h.args.quiet_seconds, 2)
+
+
+def switch(h):
+    def answered(body, total):
+        ident = h.dm(body)
+        return take(ident, body, total)
+
+    def take(ident, body, total):
+        request = h.until(f"request {total}", lambda: len(h.events("provider_request")) == total and h.events("provider_request")[-1])
+        h.require("it holds this message once", sum(text.count(body) for text in request["texts"]) == 1)
+        h.release(request["number"])
+        h.until("the message is read", lambda: h.read_at(ident))
+        return request
+
+    def enter(kind, **args):
+        # The provider counts from 1 again, so its old releases must go.
+        before = h.marker["sessionId"]
+        for path in h.control.glob("release-*"):
+            path.unlink()
+        h.command(kind, **args)
+        h.marker = h.until("the other session", lambda: next((m for m in [json_file(h.root / "marker.json")] if m and m["sessionId"] != before), None))
+        h.peer_id = h.until("its peer", lambda: next((p for p in [h.peer()] if p and p[2] == "os:" + h.marker["sessionId"]), None))[0]
+        return h.peer_id
+
+    first, file = h.peer_id, h.marker["sessionFile"]
+    requests = [answered("switch-first-a1", 1)]
+    second = enter("new_session")
+    h.require("another session is another peer", second != first)
+    h.peer_id = first
+    waiting = h.dm("switch-for-the-closed-session-b2")
+    h.quiet(4.2, 1, [waiting])
+    h.peer_id = second
+    other = answered("switch-second-session-c3", 2)
+    h.require("mail for the closed session does not reach this one", not any("switch-for-the-closed-session-b2" in text for text in other["texts"]))
+    h.require("back in the first session: the same peer", enter("switch_session", sessionPath=file) == first)
+    requests.append(take(waiting, "switch-for-the-closed-session-b2", 3))
+    h.quiet(h.args.quiet_seconds, 3)
+    h.whole_run(requests)
+
+
 def run(h):
     h.setup()
-    if h.args.case == "pool":
-        pool(h)
+    if h.args.case in OWN_CASES:
+        OWN_CASES[h.args.case](h)
     elif h.args.case == "busy":
         h.command("prompt", message="BODY_BUSY")
         h.until("initial busy request", lambda: h.events("provider_request"))
@@ -468,15 +566,19 @@ def run(h):
             delivered = [i for message in messages for i in message["details"]["ids"]]
             h.require("each DM body injected exactly once", sorted(delivered) == sorted(ids + [ident]))
     h.no_checker()
-    h.whole_run()
+    if h.args.case != "switch":  # There the requests belong to two sessions.
+        h.whole_run()
     h.require("no fixture timeout or extension error", not h.events("provider_timeout") and not h.rpc("extension_error"))
     h.require("private quiet interval produced no extra runs", True)
     h.passed = True
 
 
+OWN_CASES = {"pool": pool, "host-retry": host_retry, "crash": crash, "switch": switch}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["idle", "error", "abort", "busy", "burst", "settle", "pool"], default="idle")
+    parser.add_argument("--case", choices=["idle", "error", "abort", "busy", "burst", "settle", *OWN_CASES], default="idle")
     parser.add_argument("--quiet-seconds", type=float, default=6.2, help="private final idle observation (not long-soak acceptance)")
     args = parser.parse_args()
     if not 2 <= args.quiet_seconds <= 900:

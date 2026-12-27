@@ -105,7 +105,12 @@ def run(case):
                               h.metadata().get("localBroker") is True)
                     h.dm("policy-" + mode)
                     if expected: wait(h, "remote opt-in delivers", lambda: delivered(h, "policy-" + mode))
-                    else: quiet(h, 3, mode + " suppressed")
+                    else:
+                        quiet(h, 3, mode + " suppressed")
+                        ident = h.rpc_send({"type": "prompt", "message": "HUMAN_WORK"})
+                        h.require("human prompt accepted", h.response(ident).get("success"))
+                        wait(h, "human work takes the message along", lambda: delivered(h, "policy-" + mode))
+                    h.whole_run(1)
                 finally: h.close()
         elif case in ("endurance", "calibration"):
             quiet_seconds = 900 if case == "endurance" else 5

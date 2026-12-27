@@ -73,10 +73,11 @@ class Harness:
                     "CCT_PORT": str(self.port), "CCT_BROKER": self.url,
                     "HARDENING_LOG": str(self.log), "HARDENING_MARKER": str(self.marker),
                     "HARDENING_PONG_TARGET_FILE": str(self.root / "pong-target") }
-        if self.case == "locality-remote": self.env["CCT_BROKER"] = f"http://localhost.:{self.port}"
-        if self.case == "locality-optin":
+        if self.case in ("locality-remote", "locality-optin"):
+            # Resolves to this computer, but is no loopback name. The broker takes such a name only together with its token.
             self.env["CCT_BROKER"] = f"http://localhost.:{self.port}"
-            self.env["CCT_OS_AUTO_WAKE_REMOTE"] = "1"
+            self.env["CCT_TOKEN"] = (self.cct / "token").read_text().strip()
+        if self.case == "locality-optin": self.env["CCT_OS_AUTO_WAKE_REMOTE"] = "1"
         if self.case == "locality-master-off": self.env["CCT_OS_AUTO_WAKE"] = "0"
         if case == "preflight-auth": self.env["HARDENING_AUTH_TEST"] = "1"
         self.env["HARDENING_TSX_LOADER"] = str(HERE / "node_modules/tsx/dist/loader.mjs")

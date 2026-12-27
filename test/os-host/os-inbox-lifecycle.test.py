@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# test: cases --case esc; --case restart; --case error-restart; --case compact; --case reload
+# test: cases --case esc; --case restart; --case error-restart; --case compact; --case reload; --case auth-error
 """Private installed-os lifecycle acceptance (canonical extension selected).
 
 Actual keyboard Esc over PTY; graceful process restart with --session; actual
 /reload; native RPC compact while cancelled body is pending. A restart or reload
 clears the pause that Esc set: the waiting body then gets exactly one request, and
-nothing else is asked of the model. No inbox tool or
+nothing else is asked of the model. A provider error that no retry can fix pauses too. No inbox tool or
 message-read endpoint is called. Provider input + read-only SQLite are the gates.
 Evidence stays in /private/tmp; no operator config or credentials are imported.
 """
@@ -77,7 +77,7 @@ class Lifecycle(body.Harness):
                 settings.write_text(json.dumps(value))
                 kwargs["env"]["OS_MODEL_CATALOG_DISABLE"] = "1"
                 self.launch_cmd, self.launch_env = list(cmd), dict(kwargs["env"])
-                if self.args.case == "esc":
+                if self.args.case in ("esc", "auth-error"):
                     cmd = [p for i, p in enumerate(cmd) if i not in (1, 2)]
                     self.launch_cmd = list(cmd)
                     kwargs["env"]["TERM"] = "xterm-256color"
@@ -272,6 +272,23 @@ def run(h):
         h.whole_run()
         h.passed = True
         return
+    if h.args.case == "auth-error":
+        payload = "lifecycle-body-with-an-expired-sign-in"
+        ident = h.dm(payload)
+        h.request(1, [payload])
+        (h.control / "error-once").write_text("401 unauthorized: synthetic sign-in expired")
+        h.release(1)
+        h.until("failed response settled", lambda: h.events("agent_settled"))
+        h.quiet(9, 1, [ident])  # The first retries would come after 2 and 4 s.
+        h.require("the footer says why nothing happens", b"paused: request error" in (h.root / "tui.raw").read_bytes())
+        h.prompt("Human has signed in again.")
+        h.request(2, [payload])
+        h.release(2)
+        h.ack([ident], 2)
+        h.quiet(h.args.quiet_seconds, 2)
+        h.whole_run()
+        h.passed = True
+        return
     pending_response = 1
     if h.args.case == "compact":
         # A genuine completed human turn provides history to summarize. A lone
@@ -343,7 +360,7 @@ def run(h):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["esc", "restart", "error-restart", "compact", "reload"], required=True)
+    parser.add_argument("--case", choices=["esc", "restart", "error-restart", "compact", "reload", "auth-error"], required=True)
     parser.add_argument("--quiet-seconds", type=float, default=6.2)
     args = parser.parse_args()
     if not 2 <= args.quiet_seconds <= 60: parser.error("quiet interval must be 2..60 seconds")
