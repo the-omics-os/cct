@@ -155,7 +155,7 @@ export class BrokerClient {
           return resolve(this.request(method, path, body, options, token, true));
         }
         reject(new BrokerUnreachable(late ? `no answer from ${this.url} within ${limit} ms` : `${this.url}: ${error.code ?? error.message}`,
-          { refused: error.code === "ECONNREFUSED", written: connected }));
+          { refused: error.code === "ECONNREFUSED", written: connected || fresh })); // before a repeat it was written once
       };
       try {
         req = this.transport().request(this.url + path, {

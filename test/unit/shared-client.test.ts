@@ -178,6 +178,7 @@ test("an answer that no broker gives means that the broker is away", async () =>
 test("nothing listens: refused, and certainly not written", async () => {
   const error = await unreachable(client(`http://127.0.0.1:${DEAD_PORT}`).get("/health"));
   assert.deepEqual([error.refused, error.written, error.status], [true, false, undefined]);
+  assert.equal((await unreachable(client(`http://localhost:${DEAD_PORT}`).get("/health"))).refused, true, "also if the name has two addresses");
   for (const url of ["http://::1", "http://"]) assert.equal((await unreachable(client(url).get("/health"))).written, false);
 });
 
@@ -215,6 +216,15 @@ test("a broken repeat is not repeated again", async () => {
   handle = (request) => request.socket.destroy();
   await unreachable(broker.get("/health"));
   assert.equal(seen.length, 3);
+});
+
+test("a broker that dies during a call may have got the request, although the repeat is refused", async () => {
+  const broker = client();
+  await broker.get("/health");
+  await new Promise((resolve) => setImmediate(resolve));
+  handle = (request) => { server.close(); request.socket.destroy(); };
+  const error = await unreachable(broker.get("/health"));
+  assert.deepEqual([error.refused, error.written], [true, true]);
 });
 
 test("an answer that breaks off is no answer", async () => {
