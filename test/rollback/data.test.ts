@@ -50,6 +50,10 @@ await surface.send(neo, lead.id, "tok-5-end", { urgency: "now" });
 await surface.send(lead, neo.id, "tok-6-end");
 const number = Number(/#(\d+) /.exec((await surface.check(neo)).text)?.[1]);
 check("a reply", (await surface.send(neo, "", "tok-7-end", { reply_to: number })).ok);
+const used = sql(box.dir, `SELECT (SELECT COUNT(*) FROM pool_claims) claims, (SELECT COUNT(*) FROM pool_claims WHERE done_at IS NOT NULL) done, (SELECT COUNT(*) FROM peer_keys) > 0 keys,
+  (SELECT COUNT(*) FROM pool_members WHERE removed_by IS NOT NULL) removed, (SELECT COUNT(*) FROM pools WHERE status = 'archived') closed,
+  (SELECT COUNT(*) FROM messages WHERE reply_to IS NOT NULL) replies, (SELECT COUNT(DISTINCT urgency) FROM messages) urgencies`)[0];
+same("each one left its rows", JSON.stringify(used), JSON.stringify({ claims: 2, done: 1, keys: 1, removed: 1, closed: 1, replies: 1, urgencies: 2 }));
 sound("used");
 await neo.stop();
 await extra.stop();

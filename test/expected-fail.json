@@ -1,1 +1,5 @@
-{}
+{
+  "compat/old-hooks.test.ts": {
+    "claude: valid JSON for any name of a pool": "session/files.ts writes the name of a pool from 0.2.x into the flag file as it is; the Claude hook of 0.2.x puts it into its JSON unescaped"
+  }
+}

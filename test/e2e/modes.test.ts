@@ -148,12 +148,22 @@ if (WHAT === "cuts") {
   await sleep(4_000);
   await wake(2, "504");
   check("  the proxy did answer 504", proxy.log.some((entry) => entry.status === 504));
+  const busy = http.createServer((_request, reply) => { reply.writeHead(503); reply.end(); }), upstream = proxy.settings.upstream;
+  proxy.settings.upstream = await freePort();
+  await new Promise<void>((ok) => busy.listen(proxy.settings.upstream, "127.0.0.1", ok));
+  await until("503", () => proxy.log.some((entry) => entry.status === 503), 8_000);
+  await sleep(2_000);
+  proxy.settings.upstream = upstream;
+  busy.close();
+  await wake(3, "503");
+  const asked = proxy.log.filter((entry) => entry.status === 503).length;
+  check("  asked again with growing pauses, not in a loop", asked >= 2 && asked <= 8, `${asked}`);
   await box.stopBroker();
   await sleep(3_000);
   check("the proxy answered 502 while the broker was away", proxy.log.some((entry) => entry.status === 502));
   await box.startBroker(demand);
-  await wake(3, "after a restart of the broker");
-  same("no wake twice and none too many", window.wakes.length, 3);
+  await wake(4, "after a restart of the broker");
+  same("no wake twice and none too many", window.wakes.length, 4);
 
   console.log("--- A reused connection that is dropped before the answer");
   proxy.settings.idleMs = 60_000;

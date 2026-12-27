@@ -49,9 +49,12 @@ function sourceOf(given) {
 }
 
 function copy(source, target) {
+  // Without a WAL the file is complete. Then nobody else has it open, and SQLite must not put files of its own beside it.
+  const file = pathToFileURL(source);
+  if (!existsSync(`${source}-wal`)) file.searchParams.set("immutable", "1");
   let db;
   try {
-    db = new DatabaseSync(source, { readOnly: true });
+    db = new DatabaseSync(file, { readOnly: true });
     db.exec("PRAGMA busy_timeout = 5000");
     intact(db);
     // Unlike a copy of the file, this holds what is still in the WAL.
@@ -77,6 +80,7 @@ async function choosePort(wanted) {
   const live = [LIVE_PORT, Number(process.env.CCT_PORT)];
   if (wanted !== undefined) {
     const port = Number(wanted);
+    if (!(port > 1023 && port < 65_536)) fail(USAGE);
     if (live.includes(port)) fail(`port ${port} is the port of the live broker`);
     if (!(await free(port))) fail(`port ${port} is taken`);
     return port;

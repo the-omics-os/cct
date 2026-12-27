@@ -12,8 +12,8 @@ import { exportRef } from "../harness/versions.ts";
 import { cct, REPO, same } from "./helpers.ts";
 
 const WHAT = process.argv[2] ?? "session", OLD = exportRef("v0.2.10"), TOKEN = "protecting-token-of-this-test";
-const OPEN = "This broker serves other machines or demands a token, but no LAN setting is stored.";
-const SILENCE = "Sessions older than 0.3.0 may be connected.";
+const OPEN = "This broker serves other machines or demands a token, but no LAN setting is stored. Run: cct lan-start --token <token your clients use>, behind a proxy with --bind 127.0.0.1";
+const SILENCE = "Sessions older than 0.3.0 may be connected. With this token they would get no messages, without an error. Nothing was changed. Pass the token they use, or restart them with 0.3.0 first.";
 const box = await sandbox({ server: REPO });
 const config = () => existsSync(join(box.dir, "config.json")) ? readFileSync(join(box.dir, "config.json"), "utf8") : "";
 const listening = () => spawnSync("lsof", ["-nP", `-iTCP:${box.env.CCT_PORT}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
@@ -40,6 +40,7 @@ if (WHAT === "session") {
   await box.agent("starts-again", { identify: false, env: { CCT_TOKEN: "a-token-of-the-session", CCT_HOST: "0.0.0.0" } });
   await until("the session starts a broker", async () => (await health())?.auth, 10_000);
   same("it demands the stored token", `${await call("")} ${await call(TOKEN)} ${await call("a-token-of-the-session")}`, "401 200 401");
+  same("  on the stored address", JSON.parse(readFileSync(join(box.dir, "broker.json"), "utf8")).host, "127.0.0.1");
 }
 
 if (WHAT === "running") {
@@ -85,6 +86,13 @@ if (WHAT === "commands") {
   const protectedPid = listening();
   const restart = await cct(box, REPO, ["restart"]);
   check("restart of a broker that demands a token: refused, it goes on", restart.code === 1 && restart.all.includes(OPEN) && listening().join() === protectedPid.join(), restart.all);
+  const other = await cct(box, REPO, ["lan-start", "--token", "another-token-of-this-test"]);
+  check("lan-start with another token than it demands: refused", other.code === 1 && other.all.includes(SILENCE) && config() === "" && listening().join() === protectedPid.join(), other.all);
+  await box.stopBroker();
+  // One without a token on a network address. The next one would be local only, and the other machines cut off.
+  await box.startBroker({ repo: OLD, env: { CCT_HOST: "0.0.0.0" } });
+  const networkPid = listening(), cut = await cct(box, REPO, ["restart"]);
+  check("restart of an open broker on a network address: refused, it goes on", cut.code === 1 && cut.all.includes(OPEN) && listening().join() === networkPid.join(), cut.all);
   await box.stopBroker();
 
   // A strict local broker (a new database) answers 401 as well; it serves no other machine.

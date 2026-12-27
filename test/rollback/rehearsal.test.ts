@@ -90,8 +90,13 @@ if (WHAT === "refusals") {
   await refused("a source that is not there", await standard(join(data, "nothing.db")), /no such file/);
   await refused("a missing argument", ["--db", source], /usage:/);
   nothingLeft();
+  // As a broker leaves it. SQLite puts two files of its own beside such a database, also if it only reads.
+  const db = new DatabaseSync(source);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.close();
   const done = rehearse(await standard(data));
   check("a copy of a data folder is taken", done.code === 0 && done.out.startsWith("rehearsal ok:"), `${done.out}${done.err}`);
+  check("  nothing is put into it", readdirSync(data).join() === "cct.db", readdirSync(data).join());
   nothingLeft();
 }
 await box.close();
