@@ -7,7 +7,6 @@ export const BROKER_BIND_HOST = process.env.CCT_HOST ?? "127.0.0.1";
 
 export const CCT_DIR = process.env.CCT_DIR ?? path.join(os.homedir(), ".cct");
 export const CODEX_HOME = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
-export const CODEX_SESSIONS_DIR = path.join(CODEX_HOME, "sessions");
 // os and the MCP adapter have separate resolvers. This constant describes os;
 // the installer separately checks the adapter's PI_CODING_AGENT_DIR selection.
 const osAgentOverride = process.env.OS_CODING_AGENT_DIR;
@@ -43,15 +42,19 @@ export interface Config {
   strict?: boolean;
 }
 
-/** config.json; empty if it is missing or damaged. */
-export function readConfig(): Config {
+/** config.json; empty if it is missing, undefined if it is damaged. */
+function loadConfig(): Config | undefined {
   try {
     const value = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-    return value && typeof value === "object" ? value : {};
-  } catch {
-    return {};
+    return value && typeof value === "object" ? value : undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
   }
 }
+/** config.json; empty if it is missing or damaged. */
+export const readConfig = (): Config => loadConfig() ?? {};
+/** Then nobody knows whether the broker of this machine runs somewhere else. */
+export const configDamaged = (): boolean => !loadConfig();
 
 export interface BrokerAddress {
   /** Without a slash at the end. */

@@ -116,7 +116,8 @@ export class Agent {
   async identify(): Promise<string> {
     const old = this.has("cct_whoami");
     const text = await this.tool(old ? "cct_whoami" : "cct", old ? {} : { action: "status" });
-    this.id = /\b[0-9a-f]{8}\b/.exec(text)?.[0] ?? "";
+    // After a change of identity the first ID in the answer is the old one, so the line about the agent itself decides.
+    this.id = /^you: ([0-9a-f]{8})\b/m.exec(text)?.[1] ?? /\b[0-9a-f]{8}\b/.exec(text)?.[0] ?? "";
     if (!this.id) throw new Error(`no peer ID in the answer of ${this.key}: ${text}`);
     return this.id;
   }
@@ -339,7 +340,8 @@ export class Sandbox {
     await this.stopBroker();
     const remaining = () => [...this.known()].filter(([, entry]) => entry.alive());
     let left = remaining();
-    for (let i = 0; left.length && i < 20; i++) { await sleep(100); left = remaining(); }
+    // A session may have started a broker a moment before it ended, so the broker is asked to stop more than once.
+    for (let i = 0; left.length && i < 20; i++) { await sleep(100); if (i % 5 === 4) await this.stopBroker(); left = remaining(); }
     for (const [pid] of left) try { process.kill(pid, "SIGKILL"); } catch { /* It just ended. */ }
     for (let i = 0; i < 20 && left.some(([pid]) => alive(pid)); i++) await sleep(50);
     const problems = left.map(([pid, { name }]) => `process ${pid} ${name} was left`).concat(this.violations);

@@ -70,8 +70,7 @@ async function scenario(runtime: Runtime): Promise<void> {
     transport.stderr?.on("data", () => undefined);
     client = new Client({ name: "footer-e2e", version: "1" }, { capabilities: {} });
     await client.connect(transport);
-    const whoami: any = await client.callTool(runtime === "os"
-      ? { name: "cct", arguments: { action: "status" } } : { name: "cct_whoami", arguments: {} });
+    const whoami: any = await client.callTool({ name: "cct", arguments: { action: "status" } });
     const recipient = runtime === "os" ? /^you: ([^/]+)\/(\S+)/.exec(whoami.content[0].text) : /Peer ID: (\S+)/.exec(whoami.content[0].text);
     assert.ok(recipient, whoami.content[0].text);
     const peerId = recipient[1];
@@ -86,8 +85,7 @@ async function scenario(runtime: Runtime): Promise<void> {
       db.close();
     }
     for (const name of names) {
-      const joined: any = await client.callTool(runtime === "os"
-        ? { name: "cct", arguments: { action: "join", pool: name } } : { name: "cct_join_pool", arguments: { pool_name: name } });
+      const joined: any = await client.callTool({ name: "cct", arguments: { action: "join", pool: name } });
       assert.match(joined.content[0].text, /joined|Joined|member/i, `${runtime} join ${name}: ${joined.content[0].text}`);
     }
     await post("/message/send", { ...auth, to_peer_id: peerId, body: "direct-1" });

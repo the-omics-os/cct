@@ -1,17 +1,20 @@
 // Random sends, checks, cancels, crashes and restarts; afterwards every accepted message must have reached every intended recipient.
 //
-//   node --import tsx test/loss/loss.ts [--seed=1 | --seeds=1-20] [--ops=250] [--only=send,check,cancel] [--repo=v0.2.10]
+//   node --import tsx test/loss/loss.ts [--seed=1 | --seeds=1-20] [--ops=250] [--only=send,check,cancel] [--runtimes=claude,claude,codex,grok] [--repo=v0.2.10]
 //
 // One JSON line per seed; exit 1 if a rule below is broken. The same seed gives the same choices, not the same timing.
-// Actors: four real servers under a simulated Claude Code and two peers without a server, `api` and `api-2`, all in one pool.
+// Actors: real servers under simulated programs (two of Claude Code, one of Codex, one of grok; --runtimes names others) and two peers
+// without a server, `api` and `api-2`, all in one pool.
 // A recipient saw a message only if its token stood in an answer that the program accepted. An answer counts as read after the settle
 // time (CCT_TEST_SETTLE_MS, 5 s). If the program dropped it without a signal ("swallowed"), the agent can still find it with `history`.
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { claude, type Claude } from "../harness/claude-hooks.ts";
+import { codex } from "../harness/codex-host.ts";
 import { pidStart, REPO, until } from "../harness/env.ts";
-import { type Fate, sandbox } from "../harness/sandbox.ts";
+import { grok } from "../harness/grok-host.ts";
+import { type Agent, type Fate, sandbox } from "../harness/sandbox.ts";
 import { surface, tokens } from "../harness/surface.ts";
 import { exportRef } from "../harness/versions.ts";
 
@@ -29,6 +32,7 @@ const SETTLE = Number(process.env.CCT_TEST_SETTLE_MS || 5_000);
 
 const flag = (name: string) => process.argv.find((word) => word.startsWith(`--${name}=`))?.split("=")[1];
 const only = flag("only")?.split(",");
+const RUNTIMES = (flag("runtimes") ?? "claude,claude,codex,grok").split(",");
 const repo = flag("repo") ? existsSync(flag("repo")!) ? flag("repo")! : exportRef(flag("repo")!) : REPO;
 
 /** One agent or peer as the test sees it. */
@@ -52,11 +56,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const modern = (await box.post("/health", {}, { method: "GET" })).data?.protocol >= 2;
   const member = (id: string, name: string): Member => ({ id, name, seen: new Set(), shown: new Map(), pending: [] });
 
-  type Real = Member & { session: Claude; keys: string[] };
+  /** `claude`: this program alone gives a conversation another session ID. */
+  type Real = Member & { agent: Agent; claude?: Claude; keys: string[] };
   const reals: Real[] = [];
-  for (let i = 0; i < 4; i++) {
-    const session = await claude(box, `loss-${seed}-${i}`, { env });
-    reals.push({ ...member(session.agent.id, session.agent.id), session, keys: [session.session] });
+  for (const [i, runtime] of RUNTIMES.entries()) {
+    const key = `loss-${seed}-${i}`, session = await ({ claude, codex, grok } as const)[runtime as "claude"](box, key, { env }), { agent } = session;
+    reals.push({ ...member(agent.id, agent.id), agent, claude: runtime === "claude" ? session : undefined, keys: [key] });
   }
   type Passive = Member & { secret: string; on: boolean; register(): Promise<void> };
   const passives: Passive[] = [];
@@ -70,8 +75,8 @@ async function run(seed: number, ops: number): Promise<boolean> {
     passives.push(peer);
   }
   const auth = (peer: Passive) => ({ peer_id: peer.id, peer_secret: peer.secret });
-  await surface.create(reals[0].session.agent, "p");
-  for (const real of reals.slice(1)) await surface.join(real.session.agent, "p");
+  await surface.create(reals[0].agent, "p");
+  for (const real of reals.slice(1)) await surface.join(real.agent, "p");
   for (const peer of passives) await box.post("/pool/join", { ...auth(peer), pool_name: "p" });
   const everyone: Member[] = [...reals, ...passives];
 
@@ -103,7 +108,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
     to.pending = to.pending.filter((batch) => !settled(batch));
     if (!due.length) return;
     due.forEach((batch) => { batch.swallowed = false; });
-    const found = [...(await surface.history(to.session.agent)).tokens, ...(await surface.history(to.session.agent, "p")).tokens];
+    const found = [...(await surface.history(to.agent)).tokens, ...(await surface.history(to.agent, "p")).tokens];
     for (const n of due.flatMap((batch) => batch.tokens)) if (found.includes(n) && !to.seen.has(n)) { to.seen.add(n); swallowedOnly.add(`${n}:${to.id}`); }
   }
   /** The server ended: what was handed over within the settle time is unread again and must come back in an answer. */
@@ -117,8 +122,8 @@ async function run(seed: number, ops: number): Promise<boolean> {
   async function check(to: Real, fate: Fate): Promise<boolean> {
     if (fate !== "accept" && !mayFail(to)) { await check(to, "accept"); return false; }
     if (fate === "accept" && allowed("swallow") && random() < 0.1 && mayFail(to)) fate = "swallow";
-    to.session.agent.faultDelay = random() * SETTLE / 2;
-    const answer = await surface.check(to.session.agent, fate).catch(() => null);
+    to.agent.faultDelay = random() * SETTLE / 2;
+    const answer = await surface.check(to.agent, fate).catch(() => null);
     if (fate === "swallow" && answer?.tokens.length && leaving(answer.tokens)) fate = "accept";
     trail.push(`${to.name} ${fate} ${answer?.tokens} marked ${answer?.markedRepeat}`);
     if (!answer) return true;
@@ -138,7 +143,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
   }
 
   // ---- Operations ----
-  const up = () => reals.filter((real) => real.session.agent.alive), down = () => reals.filter((real) => !real.session.agent.alive);
+  const up = () => reals.filter((real) => real.agent.alive), down = () => reals.filter((real) => !real.agent.alive);
   async function send(to?: Member): Promise<Member | undefined> {
     const from = pick(up().filter((real) => real !== to));
     if (!from) return;
@@ -149,7 +154,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
     sent.set(n, record);
     const busy = !to && random() < 0.2 ? pick(up().filter((real) => recipients.includes(real))) : undefined;
     const [answer] = await Promise.all([
-      surface.send(from.session.agent, broadcast ? "@p" : target!.name, `tok-${n}-end`).catch(() => null),
+      surface.send(from.agent, broadcast ? "@p" : target!.name, `tok-${n}-end`).catch(() => null),
       busy && check(busy, "accept"),
     ]);
     if (answer?.ok) record.stored = true;
@@ -158,8 +163,9 @@ async function run(seed: number, ops: number): Promise<boolean> {
     return target;
   }
   async function start(real: Real): Promise<void> {
-    await real.session.resume(real.session.agent.host.alive ? undefined : pick(real.keys));
-    if (real.session.agent.id !== real.id) identity++;
+    if (real.claude) await real.claude.resume(real.agent.host.alive ? undefined : pick(real.keys));
+    else { await real.agent.start(); await real.agent.identify(); }
+    if (real.agent.id !== real.id) identity++;
     await recall(real);
   }
   /** An agent that may end now; two always stay. */
@@ -170,14 +176,14 @@ async function run(seed: number, ops: number): Promise<boolean> {
     check: () => check(pick(up()), "accept"),
     cancel: () => check(pick(up()), random() < 0.5 ? "cancelBefore" : "cancelAfter"),
     async close() { const real = mortal(); if (!real) return false; await check(real, "close"); ended(real); },
-    async crash() { const real = mortal(); if (!real) return false; if (random() < 0.3) await real.session.agent.killHost(); else await real.session.agent.stop("SIGKILL"); ended(real); },
-    async exit() { const real = mortal(); if (!real) return false; await real.session.agent.stop(random() < 0.5 ? "EOF" : "claude-exit"); ended(real); },
+    async crash() { const real = mortal(); if (!real) return false; if (random() < 0.3) await real.agent.killHost(); else await real.agent.stop("SIGKILL"); ended(real); },
+    async exit() { const real = mortal(); if (!real) return false; await real.agent.stop(random() < 0.5 ? "EOF" : "claude-exit"); ended(real); },
     async start() { if (!down().length) return false; await start(pick(down())); },
     async broker() { await box.stopBroker("SIGKILL"); await box.startBroker(); brokerBack = performance.now(); },
     async away() { const peer = pick(passives); if (!peer.on) return false; await box.post("/unregister", { ...auth(peer), pid, pid_start }); peer.on = false; },
     async back() { const peer = pick(passives); if (peer.on) return false; await peer.register(); },
     async read() { const peer = pick(passives); if (!peer.on) return false; await passiveRead(peer); },
-    async wakekill() { const real = mortal(); if (!real) return false; await send(real); await real.session.agent.stop("SIGKILL"); ended(real); },
+    async wakekill() { const real = mortal(); if (!real) return false; await send(real); await real.agent.stop("SIGKILL"); ended(real); },
     async crashpoint() {
       await box.stopBroker();
       await box.startBroker({ env: { CCT_TEST_CRASH: pick(CRASH_POINTS) } }).catch(() => {});   // A waiting request can end it at once.
@@ -189,14 +195,15 @@ async function run(seed: number, ops: number): Promise<boolean> {
       await work;
     },
     async clear() {
-      const real = pick(up());
-      await real.session.sessionStart("clear");
-      real.keys.push(real.session.session);
+      const real = pick(up().filter(({ claude }) => claude));
+      if (!real) return false;
+      await real.claude!.sessionStart("clear");
+      real.keys.push(real.claude!.session);
       await pause(200);   // The hook writes the new session ID in the background.
-      if (await real.session.agent.identify().catch(() => real.id) !== real.id) identity++;
+      if (await real.agent.identify().catch(() => real.id) !== real.id) identity++;
     },
   };
-  const clears = reals[0].session.rows.some((row) => row.runtime === "claude" && row.event === "SessionStart");
+  const clears = reals.some(({ claude }) => claude?.rows.some((row) => row.runtime === "claude" && row.event === "SessionStart"));
   const possible = (Object.keys(OPS) as Op[]).filter((op) => allowed(op) && (op !== "clear" || clears) && (op !== "crashpoint" || modern));
   const total = possible.reduce((sum, op) => sum + OPS[op], 0);
   for (let i = 0; i < ops; i++) {
@@ -212,7 +219,7 @@ async function run(seed: number, ops: number): Promise<boolean> {
   if (reals.some((real) => real.pending.some((batch) => batch.swallowed))) await pause(SETTLE * 1.4);
   for (const real of reals) await recall(real, true);
   for (let i = 0; i < 3; i++) {
-    for (const real of reals) { const answer = await surface.check(real.session.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); }
+    for (const real of reals) { const answer = await surface.check(real.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); }
     for (const peer of passives) await passiveRead(peer);
   }
 

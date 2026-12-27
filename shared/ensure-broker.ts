@@ -2,7 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
 import { BrokerClient, BrokerUnreachable } from "./client.ts";
-import { BROKER_ERR_PATH, BROKER_STOPPED_PATH, CCT_DIR } from "./constants.ts";
+import { BROKER_ERR_PATH, BROKER_STOPPED_PATH, CCT_DIR, CONFIG_PATH, brokerAddress, configDamaged } from "./constants.ts";
 import { launchArgs, nodeCommand } from "./paths.ts";
 import type { HealthResponse } from "./types.ts";
 
@@ -77,9 +77,22 @@ export async function startBroker(env: NodeJS.ProcessEnv, client = new BrokerCli
   throw new BrokerStartError(brokerErrorTail() || `no broker answered within ${START_MS / 1000} s`);
 }
 
+/**
+ * Why a session must not start a broker here although `client` found none, or undefined. A second broker would split the agents
+ * of one team without a word. The file can change while a session runs, so it is read each time.
+ */
+export function noStartReason(client: BrokerClient): string | undefined {
+  if (client.remote) return undefined;
+  if (configDamaged()) return `No broker was started here: ${CONFIG_PATH} is damaged, so it is not known where the broker runs. Repair or delete it, then restart this session.`;
+  const { url, remote } = brokerAddress();
+  return remote ? `No broker was started here: the configured one is now ${url}. Restart this session.` : undefined;
+}
+
 /** At the start of a session: also after `cct kill`. Does nothing if anything holds the port or the broker is elsewhere. */
 export async function ensureBroker(client = new BrokerClient()): Promise<void> {
   if (client.remote || (await probeBroker(client)).state !== "none") return;
+  const reason = noStartReason(client);
+  if (reason) throw new BrokerStartError(reason);
   await startBroker(sessionEnvironment(client.port), client);
 }
 
@@ -91,7 +104,7 @@ let pausedUntil = 0;
  * Returns true if a broker holds the port again.
  */
 export async function reviveBroker(client = new BrokerClient()): Promise<boolean> {
-  if (client.remote || existsSync(BROKER_STOPPED_PATH) || Date.now() < pausedUntil) return false;
+  if (client.remote || existsSync(BROKER_STOPPED_PATH) || Date.now() < pausedUntil || noStartReason(client)) return false;
   // Many sessions notice the loss at the same moment.
   await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 1_300));
   if (existsSync(BROKER_STOPPED_PATH)) return false;
