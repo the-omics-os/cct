@@ -4,7 +4,11 @@
 . "${BASH_SOURCE%/*}/hook-common.sh" || exit 0
 read_input 2048; field hook_event_name; EVENT="${V:-PreToolUse}"; fired claude
 K="$S/$PPID"
-if pick "$K".*.state; then HAVE=1; elif alive "$CLAUDE_PID" && pick "$S/$CLAUDE_PID".*.state; then K="$S/$CLAUDE_PID"; HAVE=1; fi
+if pick "$K".*.state; then HAVE=1
+elif alive "$CLAUDE_PID" && pick "$S/$CLAUDE_PID".*.state; then
+  # A Claude without CCT that an agent started in its shell may have inherited the variable. The mail of that agent is not for it.
+  get "$S/$CLAUDE_PID.session"; field session_id; case "${G%%|*}" in ''|"$V") K="$S/$CLAUDE_PID"; HAVE=1 ;; esac
+fi
 
 case "$EVENT" in
 Interrupt) [ -n "$HAVE" ] && put "$K.hold" esc; pass ;;         # nothing starts this session until the user writes again
