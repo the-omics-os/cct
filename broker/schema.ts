@@ -203,7 +203,7 @@ function backup(schema: number): void {
     chmodSync(unfinished, 0o600);
     renameSync(unfinished, file);
   } catch (error) {
-    rmSync(unfinished, { force: true });
+    try { rmSync(unfinished, { force: true }); } catch {}
     throw new Error(`backup failed, nothing changed: ${(error as Error).message}`);
   }
 }
