@@ -132,13 +132,13 @@ A pool message carries one more line, such as `Pool "billing", to you.` or `Pool
   LAN-bound brokers through loopback and SSH tunnels look local. Setting these
   variables only on the MCP child does not control the host observer.
 - **Ownership and ordering:** only the B-marker owner publishes the feed.
-  Automatic takeover requires a successful peek, B recheck and verified owner
+  Automatic takeover requires a B recheck and verified owner
   exit/PID reuse, never stale metadata or a stalled live owner. Installer ordering
   puts canonical CCT first among explicit global entries and removes duplicate
   canonical/prototype entries, preserving unrelated order. Earlier CLI/managed/
   project handlers can still precede it; verify effective order before activation.
   Arbitrary later context transformations and old-host capabilities are not
-  certified. Existing broker peer-death cleanup is not crash-proof retention.
+  certified. Going offline does not mark unread messages read.
 
 ## Footer
 
@@ -154,8 +154,8 @@ A display name longer than 40 characters is replaced by the peer ID, never trunc
 Footer reads are size-bounded. An oversized or malformed peer file keeps the identity
 already shown in the session; delivery still needs a valid file.
 
-Pool counts follow the os flag, which can include a pool you have left (a known
-preexisting issue; see CHANGELOG `0.2.3` and ARCHITECTURE D20).
+Pool counts can include a pool you have left: messages
+that were sent to you before you left still arrive.
 
 ## Identity
 

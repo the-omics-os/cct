@@ -16,9 +16,10 @@ working, on your machine and on a shared broker.
 | Senders | A message to a whole pool needs `urgency` `now` or `next`. Names and IDs must be exact |
 | Pools | Task claims, remove and close. No more release votes, idle throttle, or "joined" and "disconnected" messages |
 | Offline agents | They stay members. Messages wait, broadcasts too |
+| History | After 14 days, messages that everybody has read are deleted when 30 days old, and sessions not seen for 30 days are removed |
 | Command line | New: `cct doctor`, `cct restart`, `cct start --local`, `cct wait`, `cct pool show`, `remove`, `close` |
 
-After you press Esc, an agent is not woken until you write to it.
+After you press Esc, Claude Code, Codex and os are not woken until you write to the agent.
 
 ## Before you start
 
@@ -28,6 +29,9 @@ After you press Esc, an agent is not woken until you write to it.
   These copies, like the database, hold your messages.
 
 ## Update one machine
+
+If this machine uses a broker on another machine, or hosts one for others, read
+[A broker that other machines use](#a-broker-that-other-machines-use) instead.
 
 Run this as one line. The hooks change as soon as npm replaces the files, and they expect the new broker.
 
@@ -84,16 +88,15 @@ others on any day. Ask everybody not to start a session during the minute of the
 On the broker's machine, **keep today's token**. 0.3.0 stores it, where 0.2.x only had it in the running process:
 
 ```bash
-npm install -g @omicsos/cct@0.3.0
-cct lan-start --token <todays-token>        # behind a proxy or tunnel, add: --bind 127.0.0.1
-cct restart
-cct install && cct doctor
+npm install -g @omicsos/cct@0.3.0 && cct lan-start --token <todays-token> && cct restart && cct install && cct doctor
 ```
+
+Behind a proxy or tunnel, add `--bind 127.0.0.1` to `cct lan-start`.
 
 `cct lan-start` only stores while a broker runs; `cct restart` applies it. `cct restart` refuses, and changes
 nothing, if it would open the broker or would leave old sessions without their messages.
 
-- A 0.2.x broker on a network address without a token needs one first. Set it on every machine
+- A 0.2.x broker on a network address without a token needs one first, before you update. Set it on every machine
   (`cct config set token <token>`), restart the sessions, then `cct kill && cct lan-start --token <token>`.
 - Change the token later, when no old session is left, never together with the update.
 - Do not run `cct start --local` there: it ends LAN mode.

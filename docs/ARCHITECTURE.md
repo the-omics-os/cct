@@ -3,7 +3,7 @@
 **0.3.0:** D21 to D33 below are current. D1 to D20 are kept as the record of how the design got here; where a later
 decision replaced one, a note under its title says so.
 
-Core design date: 2026-04-19. Last published release: 0.2.5 (footer: D20; 0.2.4 fixes idle-wake duplicate delivery; 0.2.5 merges presence notices and skips the stale sweep after sleep).
+Core design date: 2026-04-19.
 Status: design authority; user UI approval covers the 0.2.1 cards. The 0.2.3 footer (D20) has automated acceptance and no recorded user visual approval. D16–D20 extend the original
 Claude-only design.
 The existing `v0.2.0` tag is preserved, not overwritten.
@@ -160,6 +160,9 @@ The pidmap key stays the **current** session id (`codex_{session_id}`) — that 
 - **Unresolvable host process degrades the key.** If the codex ancestor is not discoverable, the key falls back to host scope. In practice codex outlives its MCP child, and if it doesn't the MCP server exits anyway.
 
 ### D12: Security model
+
+> **0.3.0:** extended by D30: a local token and strict mode.
+
 **Decision: Per-user private runtime directory. Peer secrets for broker auth.**
 
 - Runtime dir: `~/.cct/` with `0700` permissions (not /tmp)
@@ -203,7 +206,7 @@ its open-session observer; neither requires Claude cron.
 
 ### D16: os runtime through pi-mcp-adapter and a local extension
 
-> **0.3.0:** identity and adapter settings still apply. Statements about polling and about which messages wake are replaced by D21, D26 and D27.
+> **0.3.0:** identity and adapter settings still apply. Statements about polling and about which messages wake are replaced by D21, D26 and D27. `CCT_TOOL_SURFACE` is not read any more (D29).
 
 **Decision (2026-09-13):** os is the third runtime. pi-mcp-adapter runs the
 resident CCT MCP server; `os-extension.ts` supplies identity and delivery hooks.
@@ -509,7 +512,7 @@ long body-delivery soak.
 
 ## D19: Canonical os automatic DM body delivery
 
-> **0.3.0:** still the delivery contract. Changed: the server is pushed instead of polling (D21), pool messages are delivered too, and urgency decides what wakes (D27).
+> **0.3.0:** still the delivery contract. Changed: the server is pushed instead of polling (D21), pool messages are delivered too, urgency decides what wakes (D27), and going offline marks no mail as read (D23).
 
 **Decision:** integrate actual-body delivery in canonical `os-extension.ts`.
 D19 supersedes D18's one-shot notice/controller for os only; Claude/Codex hooks,
@@ -685,7 +688,8 @@ lives outside this repository, splits the entries on `,` and `:` and shows escap
 stored. Neither reader acknowledges messages. No delivery or acknowledgment semantics
 change in D20.
 
-**Known issues, preexisting and not changed by D20:**
+**Known issues, preexisting and not changed by D20** (0.3.0: the first is intended now, because messages already
+addressed to a peer still arrive after it leaves a pool):
 - The os flag and body feed derive from `/message/peek` (also used by
   `cct_check_messages`). That query does not filter by active pool membership, while
   `/message/unread-count` does. Unread messages from a pool the peer has left
@@ -717,7 +721,8 @@ after a sleeping laptop.
 
 ### D24: One identity for each conversation
 **Decision:** the session key is the conversation's own ID: Claude Code's session ID, the `sessionId` that Codex sends
-with a tool call, the os or grok session ID. A server registers only when it knows that ID. Claude's `/clear` keeps
+with a tool call, the os or grok session ID. A server registers when it knows that ID; a program that gives none gets a
+one-off identity. Claude's `/clear` keeps
 the identity; a resumed or forked conversation has its own.
 **Reason:** reading Codex transcripts depended on a private file format, and a guess from them could give two
 conversations one identity, so that each read the other's mail.
@@ -742,7 +747,7 @@ Only the sender knows which is meant.
 
 ### D28: Pool rules
 **Decision:** joining returns the purpose, members, claims and latest messages. A task claim has one owner and can be
-taken over after 5 minutes offline. The creator (or anybody, once the creator has left) can remove members and close
+taken over after 5 minutes offline. The creator (or any member, once the creator has left) can remove members and close
 the pool. Pool names follow one rule, and the name of an ended pool, or of one that slept for 7 days with nobody
 online, can be used again as a new pool. More than 50 unread broadcasts are cut to the newest 30, with a line that
 says how to read the rest. Release votes, the idle throttle and status messages are gone.

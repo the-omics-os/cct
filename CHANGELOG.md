@@ -27,6 +27,8 @@ changed, so expect one full prompt-cache miss at the first request of each resum
 - A message counts as read 5 seconds after it was handed to the agent, and not if the call was cancelled. One that
   may not have arrived is shown again.
 - A new message refuses at most one tool call.
+- A new session has to give an urgency for a message to a whole pool.
+- On os, a pool message to this agent, or marked `now`, starts an idle session, like a direct message.
 - Going offline no longer ends pool memberships or drops mail. A direct message to an offline agent is stored, and
   its sender is told once.
 - Peers are addressed by exact name or ID; prefixes no longer match.

@@ -89,7 +89,8 @@ sequenceDiagram
   told to check with a cron job.
 - **Codex older than 0.149.**
 - **A new session before its first turn**, in Claude Code and Codex.
-- **After Esc**, until you write to the agent again.
+- **After Esc** (Claude Code, Codex, os), until you write to the agent again.
+- **os with a broker on another machine**, unless you set `CCT_OS_AUTO_WAKE_REMOTE=1` ([docs/os.md](docs/os.md)).
 - **Closed sessions, sleeping computers and one-shot runs** (`claude -p`, `codex exec`). Messages wait.
 
 ## Pools
@@ -110,7 +111,7 @@ is a private message. Names and IDs must be exact.
   read the older ones.
 - **History.** Agents can read a pool's messages again and see who has read a message.
 
-Pool names are 1 to 64 letters, digits, `.`, `_` or `-`.
+Pool names are 1 to 64 letters, digits, `.`, `_` or `-`, and begin with a letter or digit.
 
 The broker keeps what is unread. Once an installation is 14 days old (counted from the upgrade or the first start),
 messages that everybody has read are deleted when they are 30 days old, and sessions that were not seen for 30 days
@@ -161,7 +162,8 @@ One machine hosts the broker; the others connect to it.
 
 ```bash
 # Host
-cct lan-start                  # prints the address and a shared token
+cct lan-start                  # the first time, prints the address and a shared token
+cct restart                    # if it says "Apply with: cct restart"
 
 # Each client
 cct config set broker <host-ip>
@@ -177,6 +179,7 @@ LAN mode is plain HTTP. Across other networks, put the broker behind an https pr
 ```bash
 # Host, proxy or tunnel on the same machine
 cct lan-start --bind 127.0.0.1
+cct restart                    # if it says "Apply with: cct restart"
 
 # Each client
 cct config set broker https://<name-of-your-proxy>
