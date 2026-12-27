@@ -5,6 +5,8 @@
 // One JSON line per seed; exit 1 if a rule below is broken. The same seed gives the same choices, not the same timing.
 // Actors: real servers under simulated programs (two of Claude Code, one each of Codex, grok and os; --runtimes names others) and two peers
 // without a server, `api` and `api-2`, all in one pool.
+// Part of the pool messages has urgency "next": it wakes nobody, and the recipient has read it at the latest at its next activity, which
+// is a prompt, a tool call or (grok) the end of a turn. There a hook must tell of it, and in os it must stand in the conversation.
 // A recipient saw a message only if its token stood in an answer that the program accepted. An answer counts as read after the settle
 // time (CCT_TEST_SETTLE_MS, 5 s). If the program dropped it without a signal ("swallowed"), the agent can still find it with `history`.
 // os also gets messages from its extension, which writes them into the conversation: there each one may stand only once, and nothing that
@@ -13,9 +15,9 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { claude, type Claude } from "../harness/claude-hooks.ts";
-import { codex } from "../harness/codex-host.ts";
+import { codex, type Codex } from "../harness/codex-host.ts";
 import { pidStart, REPO, until } from "../harness/env.ts";
-import { grok } from "../harness/grok-host.ts";
+import { grok, type Grok } from "../harness/grok-host.ts";
 import { Os, os } from "../harness/os-host.ts";
 import { type Agent, type Fate, sandbox } from "../harness/sandbox.ts";
 import { surface, tokens } from "../harness/surface.ts";
@@ -31,6 +33,7 @@ const OPS = {
 };
 type Op = keyof typeof OPS;
 const CRASH_POINTS = ["send-after-commit", "ack-before-commit", "wait-before-reply"];
+const NEXT_SHARE = 0.4, ACTIVITY_SHARE = 0.15;
 const SETTLE = Number(process.env.CCT_TEST_SETTLE_MS || 5_000);
 
 const flag = (name: string) => process.argv.find((word) => word.startsWith(`--${name}=`))?.split("=")[1];
@@ -60,11 +63,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const member = (id: string, name: string): Member => ({ id, name, seen: new Set(), shown: new Map(), pending: [] });
 
   /** `claude`: this program alone gives a conversation another session ID. `text`: the conversation of os as it was seen last. */
-  type Real = Member & { agent: Agent; claude?: Claude; os?: Os; text: string; keys: string[] };
+  type Real = Member & { agent: Agent; claude?: Claude; codex?: Codex; grok?: Grok; os?: Os; text: string; keys: string[] };
   const reals: Real[] = [];
   for (const [i, runtime] of RUNTIMES.entries()) {
     const key = `loss-${seed}-${i}`, session = await ({ claude, codex, grok, os } as const)[runtime as "claude"](box, key, { env }), { agent } = session;
-    reals.push({ ...member(agent.id, agent.id), agent, claude: runtime === "claude" ? session : undefined, os: session instanceof Os ? session : undefined, text: "", keys: [key] });
+    reals.push({ ...member(agent.id, agent.id), agent, claude: runtime === "claude" ? session as Claude : undefined,
+      codex: runtime === "codex" ? session as unknown as Codex : undefined, grok: runtime === "grok" ? session as unknown as Grok : undefined, os: session instanceof Os ? session : undefined, text: "", keys: [key] });
   }
   type Passive = Member & { secret: string; on: boolean; register(): Promise<void> };
   const passives: Passive[] = [];
@@ -85,10 +89,10 @@ async function run(seed: number, ops: number): Promise<boolean> {
 
   const counts: Partial<Record<Op | "swallow", number>> = {};
   const count = (op: Op | "swallow") => { counts[op] = (counts[op] ?? 0) + 1; };
-  const sent = new Map<number, { to: Member[]; kind: "dm" | "pool"; stored: boolean }>();
+  const sent = new Map<number, { to: Member[]; kind: "dm" | "pool"; next: boolean; stored: boolean }>();
   const fed = new Map<Member, Set<number>>();   // What the extension of os has written into conversations.
   let conversations = 0;                        // of os, in which a message stood twice or a text was changed
-  let numbers = 0, refused = 0, unknown = 0, unmarkedRepeats = 0, repeats = 0, identity = 0, brokerBack = -Infinity;
+  let numbers = 0, refused = 0, unknown = 0, unmarkedRepeats = 0, repeats = 0, identity = 0, late = 0, activities = 0, brokerBack = -Infinity;
   const trail: string[] = [];   // Goes into <root>/trace when a rule is broken.
   const kind = { dm: 0, pool: 0 }, swallowedOnly = new Set<string>();
 
@@ -157,19 +161,70 @@ async function run(seed: number, ops: number): Promise<boolean> {
     await box.post("/message/read", { ...auth(peer), message_ids: messages.map((message: any) => message.message_id) });
   }
 
+  // ---- Urgency "next" ----
+  /** Messages with urgency "next" that are stored, but that no answer to this agent and no conversation of it held yet. */
+  const due = (to: Member) => [...sent].filter(([n, record]) => record.next && record.stored && record.to.includes(to) && !to.shown.has(n) && !fed.get(to)?.has(n)).map(([n]) => n);
+  /** Other mail would tell the agent of a "next" message by chance. So it reads first, and then nothing but such a message waits. */
+  async function alone(to: Real): Promise<void> {
+    await check(to, "accept");
+    await send(to, true);
+  }
+  /** The agent is active once. What waits for it with urgency "next" it has read afterwards, or a rule is broken. */
+  async function activity(to: Real): Promise<void> {
+    const waiting = due(to), open = () => waiting.filter((n) => !to.shown.has(n) && !fed.get(to)?.has(n));
+    // The server may still be on its way to the message, for example just after the broker came back.
+    const end = performance.now() + 10_000, inTime = () => open().length > 0 && performance.now() < end;
+    if (to.os) {
+      do {
+        const before = to.os.settledRuns;
+        to.os.model({ stopReason: pick(["stop", "toolUse"]) });
+        to.os.prompt("work");
+        await until("the run of the user ends", () => to.os!.settledRuns > before);
+        overhear();
+        if (inTime()) await pause(100);
+      } while (inTime());
+    } else {
+      const session = (to.claude ?? to.codex ?? to.grok)!, how = to.grok ? pick(["tool", "stop"]) : pick(["prompt", "tool"]);
+      let told: string | undefined;
+      for (;;) {
+        if (how === "prompt") told = (await (session as Claude | Codex).prompt("work")).context;
+        else if (how === "stop") told = (await to.grok!.stop()).refused;
+        else { const answer = await session.tool(to.claude ? "Bash" : "shell"); told = answer.refused ?? answer.context; }
+        if (told || !inTime()) break;
+        await pause(100);
+      }
+      // Whoever is told of mail reads it, page by page.
+      while (told) {
+        const answer = await surface.check(to.agent);
+        trail.push(`${to.name} told at ${how}, reads ${answer.tokens}`);
+        display(to, answer);
+        for (const n of answer.tokens) to.seen.add(n);
+        if (answer.tokens.length) to.pending.push({ tokens: answer.tokens, at: performance.now(), swallowed: false });
+        if (!answer.tokens.length || !open().length) break;
+      }
+      // The turn ends, also one that grok holds.
+      if (to.grok) while ((await to.grok.stop()).refused);
+      else await (session as Claude | Codex).stop();
+    }
+    if (waiting.length) activities++;
+    if (open().length) { late += open().length; trail.push(`${to.name} late ${open()}`); }
+  }
+
   // ---- Operations ----
   const up = () => reals.filter((real) => real.agent.alive), down = () => reals.filter((real) => !real.agent.alive);
-  async function send(to?: Member): Promise<Member | undefined> {
+  /** `probe`: a pool message with urgency "next", not sent by `to`. */
+  async function send(to?: Member, probe = false): Promise<Member | undefined> {
     const from = pick(up().filter((real) => real !== to));
     if (!from) return;
-    const n = ++numbers, broadcast = !to && random() < 0.5;
+    const n = ++numbers, broadcast = probe || !to && random() < 0.5;
     const target = broadcast ? undefined : to ?? pick(everyone.filter((other) => other !== from));
     const recipients = target ? [target] : everyone.filter((other) => other !== from);
-    const record = { to: recipients, kind: broadcast ? "pool" as const : "dm" as const, stored: false };
+    const next = modern && broadcast && (probe || random() < NEXT_SHARE);
+    const record = { to: recipients, kind: broadcast ? "pool" as const : "dm" as const, next, stored: false };
     sent.set(n, record);
     const busy = !to && random() < 0.2 ? pick(up().filter((real) => recipients.includes(real))) : undefined;
     const [answer] = await Promise.all([
-      surface.send(from.agent, broadcast ? "@p" : target!.name, `tok-${n}-end`).catch(() => null),
+      surface.send(from.agent, broadcast ? "@p" : target!.name, `tok-${n}-end`, next ? { urgency: "next" } : {}).catch(() => null),
       busy && check(busy, "accept"),
     ]);
     if (answer?.ok) record.stored = true;
@@ -233,9 +288,12 @@ async function run(seed: number, ops: number): Promise<boolean> {
     if (await act[op]() !== false) count(op);
     for (const real of up()) await recall(real);
     overhear();
-    // Its extension also gives messages to a run that the user starts.
-    const user = random() < 0.1 ? pick(up().filter((real) => real.os)) : undefined;
-    if (user) { user.os!.model({ stopReason: pick(["stop", "toolUse"]) }); user.os!.prompt("work"); }
+    // The user is active in one of the sessions. In os this also gives messages to the run.
+    if (modern && allowed("activity") && random() < ACTIVITY_SHARE) {
+      const real = pick(up());
+      if (random() < 0.5) await alone(real);
+      await activity(real);
+    }
   }
 
   // ---- The end: everybody comes back and reads three times ----
@@ -243,6 +301,8 @@ async function run(seed: number, ops: number): Promise<boolean> {
   for (const peer of passives) if (!peer.on) await peer.register();
   if (reals.some((real) => real.pending.some((batch) => batch.swallowed))) await pause(SETTLE * 1.4);
   for (const real of reals) await recall(real, true);
+  // Every program once more: what is left, then one message with urgency "next" that nothing else announces.
+  if (modern && allowed("activity")) for (const real of reals) { await activity(real); await alone(real); await activity(real); }
   for (let i = 0; i < 3; i++) {
     for (const real of reals) { const answer = await surface.check(real.agent); display(real, answer); answer.tokens.forEach((n) => real.seen.add(n)); }
     for (const peer of passives) await passiveRead(peer);
@@ -258,13 +318,14 @@ async function run(seed: number, ops: number): Promise<boolean> {
   const most = Math.max(0, ...everyone.flatMap((to) => [...to.shown.values()]));
   const faultless = !Object.keys(counts).some((op) => !["send", "check", "read"].includes(op));
   const broken = [
-    lost && "lost", misdelivered && "misdelivered", refused && "refused", unmarkedRepeats && "unmarkedRepeats", identity && "identity",
+    lost && "lost", misdelivered && "misdelivered", refused && "refused", unmarkedRepeats && "unmarkedRepeats", identity && "identity", late && "not read at the next activity",
     most > 3 && "shown more than three times", conversations && "os conversation", faultless && repeats && "repeats without a fault",
   ].filter(Boolean);
   if (broken.length) writeFileSync(join(box.root, "trace"), trail.join("\n") + "\n");
   let left = "";
   await box.close({ keep: broken.length > 0 }).catch((error) => { left = (error as Error).message; });
   console.log(JSON.stringify({
+    next: [...sent.values()].filter((record) => record.next && record.stored).length, activities, late,
     seed, ops, accepted, deliveries, lost, lostKind: kind, swallowedHistoryOnly: swallowedOnly.size, repeats, unmarkedRepeats, misdelivered, refused, unknown,
     identity, most, fed: [...fed.values()].reduce((sum, { size }) => sum + size, 0), conversations, counts, seconds: Number(((performance.now() - began) / 1000).toFixed(1)), broken: left ? [...broken, left] : broken,
   }));
