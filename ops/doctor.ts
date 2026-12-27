@@ -38,7 +38,7 @@ function say(level: Level, id: string, text: string): void {
 }
 
 /** JSON.parse quotes the text around a mistake, and that can be a piece of a token. */
-const unquoted = (text: string) => text.replace(/, (\.{3})?".*"(\.{3})? is not valid JSON/gs, " is not valid JSON");
+const unquoted = (text: string) => text.replace(/, (\.{3})?".*?"(\.{3})? is not valid JSON/gs, " is not valid JSON");
 const message = (error: unknown) => unquoted((error as Error).message);
 const NAMES: Record<Hooked, string> = { claude: "Claude Code", codex: "Codex", grok: "grok" };
 
@@ -180,7 +180,6 @@ function osRuntime(): Configured | undefined {
     say("FAIL", "config.os", unquoted(os.errors.join("\n")));
     return;
   }
-  if (os.wrapper) readOsAdapterConfig(); // throws if the wrapper could not find the adapter that it wraps
   const extensions: unknown[] = jsonAt(join(resolveOsAgentDir(), "settings.json")).extensions ?? [];
   const server = jsonAt(join(adapterDir(), "mcp.json")).mcpServers?.cct;
   const own = extensions.filter((item): item is string => typeof item === "string").map((item) => resolveOsExtensionPath(item))
@@ -195,7 +194,12 @@ function osRuntime(): Configured | undefined {
     ...(copies.length ? [`${os.mcp_path} holds a copy of ${copies.join(" and ")}. run: cct install --os`] : []),
     ...(os.connected && !os.stale ? [] : ["differs from what this installation writes. run: cct install --os"]),
   ];
-  judge(found, null, { warnings });
+  try {
+    if (os.wrapper) readOsAdapterConfig(); // the wrapper needs it to find the adapter that it wraps
+    judge(found, null, { warnings });
+  } catch (error) {
+    say("FAIL", "config.os", message(error));
+  }
   return found;
 }
 
