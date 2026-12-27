@@ -44,11 +44,13 @@ await surface.send(old, neo.id, "tok-2-end");
 await until("a wake", () => woken.includes(2), 12_000).catch(() => {});
 await window.settled();
 same("a message starts one turn of its idle session", woken.join(), "2");
-await sleep(31_000);   // Its sweep comes every 30 s and compares process numbers and start times.
+// Its sweep comes every 30 s and compares process numbers and start times. Whom it takes for gone is back some seconds later, and it
+// deletes what it told the pool, but the number of that message is used up.
+const number = () => sql(box.dir, "SELECT seq FROM sqlite_sequence WHERE name = 'messages'")[0].seq, last = number();
+await sleep(31_000);
 await status("after a sweep");
 same("the same members", members(), everybody);
-// Somebody whom that broker takes for gone is a member again some seconds later, but it tells the pool.
-same("and nobody was gone in between", sql(box.dir, "SELECT body FROM messages WHERE from_id = 'system' AND body LIKE '%connected.'").map(({ body }) => body).join(), "");
+same("and nobody was gone in between", number(), last);
 same("the message for the one that is away still waits", sql(box.dir, "SELECT COUNT(*) c FROM message_recipients WHERE peer_id = ? AND read_at IS NULL", away.id)[0].c, 1);
 
 console.log("--- Forward again");
