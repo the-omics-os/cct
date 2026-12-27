@@ -77,6 +77,8 @@ function send(from: PeerRow | typeof CLI, body: Body): MessageSendResponse {
 
 /** Notices that the last peek of a peer returned. */
 const shown = new Map<string, Set<number>>();
+/** The newest message when the first old session asked. Which of those before it the last broker had returned is not known. */
+let inherited: number | undefined;
 
 /** Old servers print a body as it is. So a line in it that looks like the header of another message gets a mark. */
 const FORGED_HEADER = new RegExp(`(${LINE_BREAK.source})(?=\\[DM\\] |\\[pool:)`, "g");
@@ -95,12 +97,13 @@ function peek(body: Body): { messages: PollMessage[]; unread: UnreadCountRespons
 }
 
 /**
- * What may refuse a tool call. An old server takes from this number all messages that its last check returned, until the next check
+ * What may refuse a tool call. Some old servers take from this number all messages that their last check returned, until the next check
  * confirms them. So the notices among them have to count too, or each would hide a new message.
  */
 function unreadCount(body: Body): UnreadCountResponse {
   const id = required(body, "peer_id", "string"), notices = shown.get(id);
-  return countUnread(unread(id), (message) => blocks(message) || !!notices?.has(message.message_id));
+  const newest = inherited ??= get<{ id: number | null }>("SELECT MAX(id) AS id FROM messages")!.id ?? 0;
+  return countUnread(unread(id), (message) => blocks(message) || (notices ? notices.has(message.message_id) : message.message_id <= newest));
 }
 
 // --- Pools ---
