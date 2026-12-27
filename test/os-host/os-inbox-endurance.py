@@ -95,14 +95,17 @@ def run(case):
             a.require("different real os sessions and peer identities", a.peer_id != b.peer_id and
                       json.loads(a.marker.read_text())["sessionId"] != json.loads(b.marker.read_text())["sessionId"])
         if case == "locality":
-            for mode, expected in (("locality-remote", False), ("locality-optin", True),
-                                   ("locality-master-off", False)):
+            # The last value is what other agents are told: can this session be started while it is idle?
+            for mode, expected, wake in (("locality-remote", False, "0"), ("locality-optin", True, "1"),
+                                         ("locality-master-off", False, "-")):
                 h = Harness(mode, shared=a)
                 try:
                     h.setup()
                     h.require("resolved locality is nonloopback-name despite loopback DNS",
                               h.metadata().get("localBroker") is False if mode != "locality-master-off" else
                               h.metadata().get("localBroker") is True)
+                    state = next((h.cct / "sessions").glob(f"{h.host.pid}.*.state")).read_text().split("|")
+                    h.require(f"the session says {wake} about waking", state[1] == "os" and state[6] == wake)
                     h.dm("policy-" + mode)
                     if expected: wait(h, "remote opt-in delivers", lambda: delivered(h, "policy-" + mode))
                     else:
