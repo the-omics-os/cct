@@ -98,6 +98,8 @@ const PROJECT_RAW = path.join(WORK, "project");
 for (const d of [CCT_DIR, HOME, PROJECT_RAW]) mkdirSync(d, { recursive: true });
 const PROJECT = realpathSync(PROJECT_RAW); // macOS: /var -> /private/var; the server reports process.cwd()
 chmodSync(CCT_DIR, 0o700);
+// These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
+writeFileSync(path.join(CCT_DIR, "config.json"), '{"strict": false}');
 const hosts: Host[] = [];
 let broker: ChildProcess | null = null;
 

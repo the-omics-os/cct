@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { freePort } from "../harness/env.ts";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -45,6 +46,8 @@ async function scenario(runtime: Runtime): Promise<void> {
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: home, CCT_DIR: dir, CCT_PORT: String(port), CCT_BROKER: broker,
     CCT_HOST: "127.0.0.1", CCT_RUNTIME: runtime, PI_OFFLINE: "1", AWS_EC2_METADATA_DISABLED: "true" };
   if (runtime === "os") Object.assign(env, { CCT_OS_INBOX_BODY: "1", CCT_TOOL_SURFACE: "compact" });
+  // These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
+  writeFileSync(resolve(dir, "config.json"), '{"strict": false}');
   const daemon = spawn(process.execPath, ["--import", "tsx", resolve("broker.ts")], { env, stdio: "ignore" });
   const flagPath = (id: string) => resolve(dir, "flags", `${id}.unread`);
   const readFlag = (id: string) => existsSync(flagPath(id)) ? readFileSync(flagPath(id), "utf8") : undefined;
@@ -74,7 +77,13 @@ async function scenario(runtime: Runtime): Promise<void> {
 
     // Pools with delimiter-bearing names and a real pool named DM. Recipient joins via MCP.
     const names = ["DM", "a,b:c|d%e", "quiet"];
-    for (const name of names) await post("/pool/create", { ...auth, name });
+    for (const name of names) {
+      const created = await post("/pool/create", { ...auth, name: name.replace(/[^a-z]/gi, "-") });
+      // New pools cannot have such a name, but one from before 0.3.0 keeps it.
+      const db = new DatabaseSync(resolve(dir, "cct.db"));
+      db.prepare("UPDATE pools SET name = ? WHERE id = ?").run(name, created.pool_id);
+      db.close();
+    }
     for (const name of names) {
       const joined: any = await client.callTool(runtime === "os"
         ? { name: "cct", arguments: { action: "join", pool: name } } : { name: "cct_join_pool", arguments: { pool_name: name } });

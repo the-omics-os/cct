@@ -47,7 +47,7 @@ REPO=Path(os.environ["CCT_TEST_REPO"])
 NODE=shutil.which("node")
 PORT=int(os.environ.get("CCT_TEST_PORT","17890"))
 WORK=Path(tempfile.mkdtemp(prefix="cct-os-identity-",dir=ROOT))
-CCT=WORK/"cct";CCT.mkdir();PROJECT=WORK/"project";PROJECT.mkdir()
+CCT=WORK/"cct";CCT.mkdir();(CCT/"config.json").write_text('{"strict": false}');PROJECT=WORK/"project";PROJECT.mkdir()
 URL=f"http://127.0.0.1:{PORT}"
 env={"PATH":"/opt/homebrew/bin:/usr/bin:/bin","HOME":str(WORK),"CCT_DIR":str(CCT),"CCT_PORT":str(PORT),"CCT_BROKER":URL,"CCT_RUNTIME":"os","CCT_REPO":str(REPO)}
 hosts=[];handles=[];checks=[]
