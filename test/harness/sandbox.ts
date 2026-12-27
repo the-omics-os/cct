@@ -152,6 +152,8 @@ export class Agent {
     return result;
   }
 
+  /** Milliseconds between the answer and the cancel notice or the end of the connection (`cancelAfter`, `close`). */
+  faultDelay = 0;
   /** The text of the answer; `cancelBefore` gives "" if the server sends none, as it should. */
   async tool(name: string, args: object = {}, fate: Fate = "accept"): Promise<string> { return (await this.toolResult(name, args, fate)).text; }
   async toolResult(name: string, args: object = {}, fate: Fate = "accept"): Promise<{ text: string; isError: boolean }> {
@@ -163,6 +165,7 @@ export class Agent {
       given = await Promise.race([answer, sleep(200).then(() => undefined)]);
       if (!given) this.calls.get(id)?.ok({});
     } else given = await answer;
+    if (this.faultDelay && (fate === "cancelAfter" || fate === "close")) await sleep(this.faultDelay);
     if (fate === "cancelAfter") this.notify("notifications/cancelled", { requestId: id, reason: "user" });
     if (fate === "close") await this.stop("EOF");
     if (given?.error) return { text: given.error.message, isError: true };

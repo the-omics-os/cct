@@ -100,6 +100,17 @@ export class Claude extends HookRunner {
     this.session = session;
     await this.send("SessionStart", { source, model: "claude-haiku-5-5" });
   }
+  /** The program was closed or killed: a new process with `--resume <session>`. In a program that still runs only the server starts again. */
+  async resume(session = this.session): Promise<void> {
+    if (!this.agent.host.alive) {
+      this.agent.env.CLAUDE_CODE_SESSION_ID = session;
+      this.busy = false;
+      await this.agent.startHost();
+      await this.sessionStart("resume", session);
+      await sleep(200);
+    }
+    await this.agent.start();
+  }
   get waiters(): number { return this.background.filter((entry) => !entry.run.ended).length; }
 }
 
