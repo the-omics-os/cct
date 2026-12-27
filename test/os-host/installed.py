@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 ADAPTER = "pi-mcp-adapter@2.33.0"
@@ -19,7 +20,9 @@ def installed(stages_adapter=False):
         missing.append("node is not in PATH")
     os_bin = Path(os.environ.get("CCT_OS_BIN") or shutil.which("os") or "/nowhere").expanduser().resolve()
     if os_bin.name != "cli.js" or not os_bin.with_name("cli-runtime.js").is_file():
-        missing.append(f"no installed os: CCT_OS_BIN is {os.environ.get('CCT_OS_BIN') or 'not set'}, and `os` in PATH is {shutil.which('os') or 'not found'}")
+        named = os.environ.get("CCT_OS_BIN")
+        missing.append(f"CCT_OS_BIN is {named}, but must be the program of an installed os" if named else
+                       "no installed os: `os` is not in PATH, and CCT_OS_BIN is not set")
     given = os.environ.get("CCT_OS_ADAPTER")
     adapter = Path(given or "/nowhere").expanduser().resolve()
     needed = f"the index.ts of an unpacked {ADAPTER} with its package-lock.json"
@@ -42,3 +45,18 @@ def installed(stages_adapter=False):
             print("SKIP " + reason, flush=True)
         sys.exit(2)
     return node, os_bin, adapter
+
+
+def stage(adapter, target, log):
+    """A private copy of the adapter with its own dependencies, taken from the npm cache only."""
+    shutil.copytree(adapter.parent, target, ignore=shutil.ignore_patterns(
+        ".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "__tests__", "examples", "conformance"))
+    npm, cache = shutil.which("npm"), Path.home() / ".npm"
+    with log.open("w") as out:
+        done = subprocess.run([npm, "ci", "--offline", "--omit=dev", "--legacy-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund"],
+                              cwd=target, stdout=out, stderr=subprocess.STDOUT, timeout=90, env={
+                                  "PATH": f"{Path(npm).parent}:/usr/bin:/bin", "HOME": str(target.parent),
+                                  "NPM_CONFIG_CACHE": str(cache), "NPM_CONFIG_OFFLINE": "true"})
+    if done.returncode:
+        raise RuntimeError(f"npm ci --offline failed. A dependency of {ADAPTER} is probably missing in {cache}; fill it once with "
+                           f"`npm ci` in a copy of {adapter.parent}. See {log}: {log.read_text()[-400:]}")

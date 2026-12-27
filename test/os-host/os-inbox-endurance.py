@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 import importlib.util
+
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("inbox_hardening", Path(__file__).with_name("os-inbox-hardening.test.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -124,12 +126,11 @@ def run(case):
             start = time.monotonic()
             n = 0
             while time.monotonic() - start < soak_seconds:
-                # Initial after-quiet and after-reconnect starts count too. Reset
-                # after seven periodic starts (2 + 7 = 9), before the tenth.
+                # A human prompt now and then, as in real use.
                 if n and n % 7 == 0:
                     settled = len(a.kind("agent_settled"))
-                    ident = a.rpc_send({"type": "prompt", "message": "HUMAN_ENDURANCE_RESET"})
-                    a.require("human reset accepted", a.response(ident).get("success"))
+                    ident = a.rpc_send({"type": "prompt", "message": "HUMAN_ENDURANCE"})
+                    a.require("human prompt accepted", a.response(ident).get("success"))
                     a.await_(lambda: len(a.kind("agent_settled")) > settled)
                 label = f"soak-{n:04d}"
                 if n and n % 7 == 0:
@@ -176,9 +177,9 @@ def run(case):
             a.require("model CCT peer-send tool actually executed", bool(sends) and
                       any(e.get("toolName") == "cct" for e in a.kind("tool_result")))
             a.require("both hosts woke automatically", a.kind("agent_start") and b.kind("agent_start"))
-            a.require("at most one delivery per autonomous run",
-                      len([e for e in a.kind("message_end") if e.get("customType") == "cct-inbox"]) <= len(a.kind("agent_start")) and
-                      len([e for e in b.kind("message_end") if e.get("customType") == "cct-inbox"]) <= len(b.kind("agent_start")))
+            # One request that answers with the tool, and one that ends the run.
+            a.require("at most two requests for each message", all(
+                len(h.kind("provider_request")) <= 2 * len({body for e in h.kind("provider_request") for body in e["bodies"]}) for h in (a, b)))
         elif case == "consecutive":
             # Regression (0.2.8): with no human input, wake 21 and later used to
             # wait up to ten minutes. Every DM must wake the session at once.
@@ -212,6 +213,9 @@ def run(case):
             a.require("scratch installer uses same isolated adapter/server MCP surface",
                       settings["mcpServers"]["cct"]["env"]["CCT_OS_INBOX_BODY"] == "1")
         else: raise ValueError(case)
+        for h in filter(None, (a, b)):
+            h.require("the system prompt and the tools never change", len({e["setup"] for e in h.kind("provider_request")}) <= 1)
+            h.require("no request holds a body twice", all(len(set(e["bodies"])) == len(e["bodies"]) for e in h.kind("provider_request")))
         a.require("source digests frozen through test", digests() == frozen)
         outcome = "PASS"
         print("GREEN", case, flush=True)
@@ -232,4 +236,5 @@ if __name__ == "__main__":
         def deadline(_signal, _frame): raise TimeoutError("owned endurance deadline 8700 seconds")
         signal.signal(signal.SIGALRM, deadline)
         signal.alarm(8700)
+    module.installed(stages_adapter=True)
     run(args.case)

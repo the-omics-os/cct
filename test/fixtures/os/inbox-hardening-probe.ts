@@ -1,4 +1,5 @@
-// Loaded by the real os 0.2.0 extension loader. Synthetic inference, no HTTP model calls.
+// Loaded by the real os extension loader. Synthetic inference, no HTTP model calls.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -9,6 +10,10 @@ function log(kind: string, data: Record<string, unknown> = {}) {
 }
 function text(m: any) { return typeof m?.content === "string" ? m.content :
   (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n"); }
+/** The delivered bodies that this request holds, in order. A body counts as often as it stands there. */
+const bodiesIn = (messages: string[]) => messages.flatMap(s => s.startsWith("[CCT peer messages") ?
+  [...s.matchAll(/<peer-body-([\w-]+)>\n([\s\S]*?)\n<\/peer-body-\1>/g)].map(m => m[2]) : []);
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export default function (pi: ExtensionAPI) {
   let request = 0;
@@ -115,17 +120,20 @@ export default function (pi: ExtensionAPI) {
       const messages = context.messages.map((m: any) => text(m));
       const delivered = messages.some((s: string) => s.includes("[CCT peer messages"));
       const hold = last?.role === "user" && text(last) === "HOLD";
+      const check = last?.role === "user" && text(last) === "CHECK_SLOW";
       const lastPing = messages.findLastIndex((s: string) => /^PINGPONG:\d+\n<\/peer-body-/m.test(s));
       const pong = [...(messages[lastPing] ?? "").matchAll(/^PINGPONG:(\d+)\n<\/peer-body-/gm)].at(-1);
       const alreadySent = context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct") > lastPing;
       const pongTarget = process.env.HARDENING_PONG_TARGET_FILE && fs.existsSync(process.env.HARDENING_PONG_TARGET_FILE)
         ? fs.readFileSync(process.env.HARDENING_PONG_TARGET_FILE, "utf8").trim() : "";
       const pongSend = pong && !alreadySent && pongTarget && Number(pong[1]) < 24;
-      const name = hold ? "hardening_hold" : pongSend ? "cct" : undefined;
+      const name = hold ? "hardening_hold" : check ? "cct_check_messages" : pongSend ? "cct" : undefined;
       const args = pongSend ? { action: "send", to: pongTarget, message: `PINGPONG:${Number(pong[1]) + 1}` } : {};
       if (pongSend) log("pong_send", { target: pongTarget, n: Number(pong[1]) + 1 });
       const seq = ++request;
-      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), delivered, tool: name });
+      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), delivered, tool: name,
+        bodies: bodiesIn(messages), texts: messages.map((s: string) => s.slice(0, 2_000)), history: context.messages.map(hash),
+        setup: hash([context.systemPrompt, context.tools]) });
       const stream = createAssistantMessageEventStream();
       const content: any[] = name ? [{ type: "toolCall", id: `hardening-${seq}`, name, arguments: args }] :
         [{ type: "text", text: "Synthetic response" }];
@@ -135,7 +143,8 @@ export default function (pi: ExtensionAPI) {
         stopReason: name ? "toolUse" : "stop", timestamp: Date.now() };
       const emit = () => { stream.push({ type: "start", partial: output });
         stream.push({ type: "done", reason: output.stopReason, message: output }); stream.end(); };
-      queueMicrotask(emit);
+      // Time for a message to arrive before the check that the model has decided on.
+      if (check) setTimeout(emit, 3_000); else queueMicrotask(emit);
       return stream;
     },
   });

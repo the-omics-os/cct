@@ -123,7 +123,7 @@ class Cards(ui.Presentation):
 
     def setup(self):
         # Copy source, never installed node_modules, .git, generated output/caches.
-        source = Path(os.environ.get("CCT_OS_ADAPTER", body.DEFAULT_ADAPTER)).expanduser().resolve()
+        _, _, source = body.installed(stages_adapter=True)
         stage = self.root / "adapter-source"
         shutil.copytree(source.parent, stage, ignore=shutil.ignore_patterns(
             ".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "dist", "__tests__",
@@ -322,6 +322,7 @@ def run(h):
         and OUTGOING not in block.get("text", "") for e in h.events("message_end") if e.get("message", {}).get("role") == "assistant"
         for block in e["message"].get("content", []) if block.get("type") == "text"))
     h.no_checker()
+    h.whole_run()
     h.require("no provider timeout", not h.events("provider_timeout"))
     h.require("all actual screen/card/style gates", not h.ui_failures)
     h.passed = True
@@ -333,6 +334,7 @@ def main():
     parser.add_argument("--candidate", type=Path, default=CANDIDATE)
     parser.add_argument("--quiet-seconds", type=float, default=2.3)
     args = parser.parse_args(); args.case = "esc"
+    body.installed(stages_adapter=True)
     h = Cards(args)
     try: run(h)
     except BaseException as exc:

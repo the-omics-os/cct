@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-# test: cases --case idle; --case error; --case abort; --case busy; --case burst; --case settle
+# test: cases --case idle; --case error; --case abort; --case busy; --case burst; --case settle; --case pool
 """Private installed-os DM body acceptance; never calls cct_check_messages.
 
 Default: idle body -> held synthetic response (SQLite still unread) -> success ->
 receipt/SQLite ack; second DM; duplicate polls and quiet interval. Extra cases:
 error (same-DM automatic retry), abort (no unsolicited restart; human recovery), busy,
-burst and settle-boundary arrivals. All inference is in-process synthetic. Evidence is retained in /private/tmp.
-CCT_OS_BIN and CCT_OS_ADAPTER override read-only installed runtime/source paths.
+burst and settle-boundary arrivals, pool (which pool messages may start or extend a run).
+Every case ends with two checks of the whole run: no request holds a body twice, and each request
+only adds to the one before it, so the prompt cache of a real model would hold.
+All inference is in-process synthetic. Evidence is retained in /private/tmp.
+CCT_OS_BIN and CCT_OS_ADAPTER name the installed os and the adapter; see installed.py.
 """
 import argparse
 from datetime import datetime
@@ -14,18 +17,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
 
+sys.dont_write_bytecode = True
+from installed import installed, stage  # noqa: E402
+
 HERE = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("CCT_PACKAGE_ROOT", HERE)).resolve()
 FIXTURE = HERE / "test/fixtures/os/inbox-body-probe.ts"
-DEFAULT_ADAPTER = "~/.os/agent/packages/pi-mcp-adapter-2.33.0-cfbade44/index.ts"
 
 
 def records(path):
@@ -132,10 +137,10 @@ class Harness:
         return rows[0][0]
 
     def post(self, route, payload):
-        # No message/read, message/check, or message/peek call exists in this harness.
-        assert route == "/message/send-cli"
-        request = urllib.request.Request(self.url + route, data=json.dumps(payload).encode(),
-                                         headers={"Content-Type": "application/json"})
+        # No call of this harness reads or acknowledges a message.
+        assert route in ("/message/send-cli", "/message/send", "/pool/create", "/pool/invite")
+        request = urllib.request.Request(self.url + route, data=json.dumps(payload).encode(), headers={
+            "Content-Type": "application/json", "Authorization": "Bearer " + (self.cct / "token").read_text().strip()})
         with urllib.request.urlopen(request, timeout=3) as response:
             result = json.load(response)
         assert result["ok"], result
@@ -147,6 +152,18 @@ class Harness:
                        "WHERE r.peer_id=? AND m.body=?", (self.peer_id, body))
         assert len(rows) == 1, result
         ident = rows[0][0]
+        self.sent.append({"id": ident, "body": body, "at": time.time()})
+        assert self.read_at(ident) is None
+        return ident
+
+    def pool_message(self, body, urgency, directed=False):
+        """From the command line to the pool of this test. Urgency None: as a sender of 0.2.x, who knows no urgency."""
+        if urgency is None:
+            result = self.post("/message/send-cli", {"pool_name": self.pool, "body": body})
+        else:
+            result = self.post("/message/send", {"peer_id": "cli", "to": f"@{self.pool}" + (f"/{self.peer_id}" if directed else ""),
+                                                 "body": body, "urgency": urgency})
+        ident = result["data"]["message_id"]
         self.sent.append({"id": ident, "body": body, "at": time.time()})
         assert self.read_at(ident) is None
         return ident
@@ -175,6 +192,20 @@ class Harness:
     def no_checker(self):
         self.require("zero cct_check_messages calls (including gateway-mediated calls)", all(
             e.get("toolName") == "inbox_body_wait" for e in self.events("tool_call") + self.rpc("tool_execution_start")))
+
+    def requests(self):
+        return self.events("provider_request")
+
+    def whole_run(self):
+        """What costs money without being seen: a body that stands twice in a request, and a request that changes what the last one held."""
+        requests = self.requests()
+        self.require("no request holds a body twice", all(sum(text.count(sent["body"]) for text in e["texts"]) <= 1
+                                                          for e in requests for sent in self.sent))
+        history = [[json.dumps(m, sort_keys=True) for m in e["context"]["messages"]] for e in requests]
+        self.require("each request only adds to the one before", all(
+            later[:len(earlier)] == earlier for earlier, later in zip(history, history[1:])))
+        self.require("the system prompt and the tools never change", len({json.dumps(
+            [e["context"].get("systemPrompt"), e["context"].get("tools")], sort_keys=True) for e in requests}) <= 1)
 
     def custom(self, ident, body):
         messages = [e["message"] for e in self.rpc("message_end") if e.get("message", {}).get("customType") == "cct-inbox"]
@@ -206,26 +237,15 @@ class Harness:
                    (1 if self.args.case in ("busy", "settle") else response))
 
     def setup(self):
-        node = shutil.which("node")
-        os_bin = Path(os.environ.get("CCT_OS_BIN") or shutil.which("os") or "").resolve()
-        assert node and os_bin.is_file() and os_bin.name == "cli.js" and os_bin.with_name("cli-runtime.js").is_file(), os_bin
+        node, os_bin, adapter = installed()
         loader = Path(subprocess.check_output([node, "--input-type=module", "-e",
             "import {createRequire} from 'node:module'; process.stdout.write(createRequire(" +
             json.dumps((RUNTIME / "package.json").as_uri()) + ").resolve('tsx'));"], text=True))
         assert loader.is_file()
-        adapter = Path(os.environ.get("CCT_OS_ADAPTER", DEFAULT_ADAPTER)).expanduser().resolve()
-        assert adapter.is_file()
         loaded = adapter
         if not (adapter.parent / "node_modules").is_dir():
             mirror = self.root / "adapter"
-            shutil.copytree(adapter.parent, mirror, ignore=shutil.ignore_patterns(
-                ".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "__tests__", "examples", "conformance"))
-            with (self.root / "adapter-install.log").open("w") as out:
-                subprocess.run([shutil.which("npm"), "ci", "--offline", "--omit=dev", "--legacy-peer-deps",
-                    "--ignore-scripts", "--no-audit", "--no-fund"], cwd=mirror,
-                    env={"PATH": f"{Path(node).parent}:/usr/bin:/bin", "HOME": str(self.home),
-                         "NPM_CONFIG_CACHE": str(Path.home() / ".npm"), "NPM_CONFIG_OFFLINE": "true"},
-                    stdout=out, stderr=subprocess.STDOUT, timeout=90, check=True)
+            stage(adapter, mirror, self.root / "adapter-install.log")
             loaded = mirror / "index.ts"
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -321,9 +341,56 @@ class Harness:
             assert cleanup_ok, cleanup
 
 
+def pool(h):
+    h.pool = "body-pool"
+    h.post("/pool/create", {"peer_id": "cli", "name": h.pool, "purpose": "isolated test"})
+    h.post("/pool/invite", {"peer_id": "cli", "pool_name": h.pool, "peers": [h.peer_id]})
+    waiting = ["pool-next-a1", "pool-old-sender-b2"]
+    ids = [h.pool_message(waiting[0], "next"), h.pool_message(waiting[1], None)]
+    h.quiet(4.2, 0, ids)
+    h.require("the invite, a `next` message and one without urgency start nothing", not h.rpc("agent_start"))
+    ids.append(h.pool_message("pool-now-c3", "now"))
+    request = h.request(1, waiting + ["pool-now-c3"])
+    envelope = next(text for text in request["texts"] if "pool-now-c3" in text)
+    h.require("one envelope, in the order they were sent, each with its pool", envelope.count('Pool "body-pool", to all members.\nSender "cli"') == 3 and
+              [envelope.index(body) for body in waiting + ["pool-now-c3"]] == sorted(envelope.index(body) for body in waiting + ["pool-now-c3"]))
+    h.quiet(2.3, 1, ids)
+    # It arrives before the end of a run, which must not go on for it.
+    late = h.pool_message("pool-next-during-run-d4", "next")
+    h.quiet(2.3, 1, [late])
+    h.release(1)
+    h.ack(ids, 1)
+    directed = h.pool_message("pool-directed-next-e5", "next", directed=True)
+    h.quiet(4.2, 1, [late, directed])
+    h.require("a `next` message neither extends a run nor starts one", len(h.rpc("agent_start")) == 1)
+    h.command("prompt", message="Human work that takes the waiting pool messages with it.")
+    request = h.request(2, ["pool-next-during-run-d4", "pool-directed-next-e5"])
+    h.require("a directed message says so", any('Pool "body-pool", to you.\nSender "cli"' in text for text in request["texts"]))
+    h.release(2)
+    h.ack([late, directed], 2)
+    last = h.pool_message("pool-directed-now-f6", "now", directed=True)
+    h.request(3, ["pool-directed-now-f6"])
+    h.release(3)
+    h.ack([last], 3)
+    # A tool call makes another request anyway, so that one takes the message along.
+    h.command("prompt", message="BODY_BUSY")
+    h.until("busy request", lambda: len(h.events("provider_request")) == 4)
+    h.release(4)
+    h.until("ordinary tool pending", lambda: h.events("tool_enter"))
+    during_tool = h.pool_message("pool-next-during-tool-a7", "next")
+    h.quiet(2.3, 4, [during_tool])
+    (h.control / "release-tool").touch()
+    h.request(5, ["pool-next-during-tool-a7"])
+    h.release(5)
+    h.until("the message is read", lambda: h.read_at(during_tool))
+    h.quiet(h.args.quiet_seconds, 5)
+
+
 def run(h):
     h.setup()
-    if h.args.case == "busy":
+    if h.args.case == "pool":
+        pool(h)
+    elif h.args.case == "busy":
         h.command("prompt", message="BODY_BUSY")
         h.until("initial busy request", lambda: h.events("provider_request"))
         h.release(1)
@@ -401,6 +468,7 @@ def run(h):
             delivered = [i for message in messages for i in message["details"]["ids"]]
             h.require("each DM body injected exactly once", sorted(delivered) == sorted(ids + [ident]))
     h.no_checker()
+    h.whole_run()
     h.require("no fixture timeout or extension error", not h.events("provider_timeout") and not h.rpc("extension_error"))
     h.require("private quiet interval produced no extra runs", True)
     h.passed = True
@@ -408,11 +476,12 @@ def run(h):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["idle", "error", "abort", "busy", "burst", "settle"], default="idle")
+    parser.add_argument("--case", choices=["idle", "error", "abort", "busy", "burst", "settle", "pool"], default="idle")
     parser.add_argument("--quiet-seconds", type=float, default=6.2, help="private final idle observation (not long-soak acceptance)")
     args = parser.parse_args()
     if not 2 <= args.quiet_seconds <= 900:
         parser.error("--quiet-seconds must be between 2 and 900")
+    installed()
     h = Harness(args)
     try:
         run(h)
