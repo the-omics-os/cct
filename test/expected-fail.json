@@ -2,7 +2,5 @@
   "package/pack.test.ts": {
     "and answers the built command line": "cct status asks for the pools with a call that the broker gets with the new pool features"
   },
-  "e2e/grok.test.ts": "checks the texts and the heartbeat of the old grok monitor and installs from a checkout without --dev; rewritten together with the new session server",
-  "e2e/harness-delivery.test.ts": "Codex and grok still have the server of 0.2.x: the simulated ones find no session and no state file for the monitor until runtimes/codex.ts and runtimes/grok.ts exist; Claude passes, os is behind them in the file",
-  "e2e/os-footer-broker.test.ts": "its Claude scenario calls cct_whoami and cct_join_pool, which are actions of cct since 0.3.0; passes with those calls. Part of the new os adapter"
+  "e2e/grok.test.ts": "checks the texts and the heartbeat of the old grok monitor and installs from a checkout without --dev; rewritten together with the new session server"
 }
