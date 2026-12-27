@@ -103,6 +103,7 @@ console.log("--- Coming and going");
   check("and gives back the membership and the pool that ended with the peer", inPool("p1", a.id) && get<{ status: string }>("SELECT status FROM pools WHERE id = 'p1'")!.status === "active");
 
   tx(() => endMembership(a.id, "p1"));
+  broker.clock.advance(10);
   await a.unregister();
   await a.heartbeat();
   check("a pool that it left stays left", !inPool("p1", a.id) && get<{ status: string }>("SELECT status FROM pools WHERE id = 'p1'")!.status === "archived");
@@ -127,6 +128,8 @@ console.log("--- Old servers of one host process");
   const weak = await broker.session("codex-host:900001", { ...host, name: "cx" }, OLD);
   const strong = await broker.session("codex-root:T1", { ...host, name_is_explicit: false }, OLD);
   check("a server that knows only the process joins the session of that process", strong.id === weak.id && peer(weak.id).session_key === "codex-root:T1");
+  const third = await broker.session("codex-host:900001b", { ...host, name_is_explicit: false }, OLD);
+  check("also the other way round, and the lasting key stays", third.id === weak.id && peer(weak.id).session_key === "codex-root:T1");
   check("two sessions with keys of their own stay two", (await broker.session("codex-root:T2", host, OLD)).id !== weak.id);
   check("another start time is another process", (await broker.session("codex-host:x", { ...host, host_pid_start: "later" }, OLD)).id !== weak.id);
   check("a new client is never put into the identity of an old one", (await broker.session("once:1", host)).id !== weak.id);

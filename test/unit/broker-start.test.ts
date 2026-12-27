@@ -148,6 +148,19 @@ console.log("--- Warm restart");
   await broker.kill("SIGTERM");
 }
 
+{
+  // With two addresses a request can come in on the first one before the broker has the second.
+  const { listen, serve } = await import("../../broker/http.ts"), server = await listen("127.0.0.1", port);
+  let status = 0;
+  const answer = request(`${url}/health`, { method: "GET" }).then((reply) => { status = reply.status; });
+  await sleep(150);
+  check("without a table of calls a request waits", status === 0);
+  serve({ "GET /health": { access: "public", run: () => ({}) } });
+  await answer;
+  check("and is answered as soon as there is one", status === 200);
+  server.close();
+}
+
 console.log("--- Who is let in");
 {
   const hint = "This broker serves other machines or demands a token, but no LAN setting is stored. Run: cct lan-start --token <token your clients use>, behind a proxy with --bind 127.0.0.1\nLast bind address: 127.0.0.1\n";

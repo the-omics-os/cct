@@ -77,12 +77,16 @@ const big = (bytes: number, declared: boolean) => new Promise<{ status: number; 
   };
   more();
 });
-const memory = process.memoryUsage().rss;
 for (const declared of [true, false]) {
   const { status, text } = await big(20_000_000, declared);
   check(`20 MB, ${declared ? "declared" : "in chunks"}: the client sees 413`, status === 413 && JSON.parse(text).code === "too_large", `${status} ${text}`);
 }
-check("and the broker kept nothing of it", process.memoryUsage().rss - memory < 50_000_000, `${(process.memoryUsage().rss - memory) / 1e6} MB`);
+const memory = () => process.memoryUsage().arrayBuffers, before = memory();
+let most = 0;
+const watch = setInterval(() => { most = Math.max(most, memory() - before); }, 2);
+await Promise.all(Array.from({ length: 6 }, () => big(20_000_000, false)));
+clearInterval(watch);
+check("the broker does not keep what is too large", most > 0 && most < 50_000_000, `${most / 1e6} MB for 120 MB`);
 check("40 MB: the connection is cut", (await big(40_000_000, false)).status === 0);
 check("the next request works", (await me.heartbeat()).ok);
 const exactly = JSON.stringify({ ...me.auth, summary: "" });
@@ -99,6 +103,8 @@ async function walk(headers: Record<string, string>): Promise<string[]> {
   }
   return without.sort();
 }
+check("only these calls are open; a new one needs a reason", Object.entries(routes).filter(([, route]) => route !== "gone" && route.access !== "token").map(([key]) => key.split(" ")[1]).sort().join(" ")
+  === "/health /heartbeat /register /service/heartbeat /service/register /services /set-summary /unregister");
 const listed = (...access: string[]) => Object.entries(routes).filter(([, route]) => route !== "gone" && access.includes(route.access)).map(([key]) => key).sort();
 check("open: without a token only the calls of 0.2.x answer", (await walk({})).join() === listed("public", "open").join() && listed("token").length > 3);
 check("open: with a wrong token the same", (await walk({ Authorization: "Bearer nope" })).join() === listed("public", "open").join());
