@@ -202,6 +202,12 @@ console.log("--- What a broker of 0.2.x ended");
   check("a restored pool that sleeps for a week gives up its name like any other", (await lead.post("/pool/create", { name: "solo" })).data.replaced === solo);
   await dev.heartbeat();
   check("and does not come back", mine() === "team" && row(solo).name === `solo~${solo}` && row(solo).status === "archived");
+  await dev.unregister();
+  // After a rollback an old member could go back into the renamed pool, and its session could end there.
+  run("UPDATE pool_members SET left_at = (SELECT died_at FROM peers WHERE id = peer_id) WHERE pool_id = ? AND peer_id = ?", solo, dev.id);
+  restoreAllMemberships();
+  await dev.heartbeat();
+  check("not even if its last member was in it until its session ended", mine() === "team" && row(solo).status === "archived");
 }
 {
   // A broker is faster than a millisecond, and only the time tells what ended together with the session.

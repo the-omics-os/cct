@@ -116,8 +116,9 @@ console.log("--- Direct messages");
   const old = await send(b, "a", "old");
   run("UPDATE messages SET to_id = NULL, from_name = NULL WHERE id = ?", old);   // As a broker of 0.2.x stored it.
   await broker.post("/message/send", { peer_id: "cli", to: "a", body: "from the terminal" });
+  tx(() => insertMessage({ pool_id: null, from_id: "system", from_name: null, body: "a notice", msg_type: "bounce", to_id: a.id }, [a.id]));
   const mine = (await history(a)).data.messages;
-  check("the last 20 that you sent or got, oldest first", bodies(mine) === `${[...Array(9)].map((_, i) => `a${i + 4},b${i + 4}`).join()},old,from the terminal`, bodies(mine));
+  check("the last 20 that you sent or got, oldest first, without notices", bodies(mine) === `${[...Array(9)].map((_, i) => `a${i + 4},b${i + 4}`).join()},old,from the terminal`, bodies(mine));
   check("each with its other side, also one from before 0.3.0", mine.every((message: any) => (message.to_id === a.id) === message.to_you && [a.id, b.id].includes(message.to_id)) && mine.at(-2).from_name === "b");
   check("the command line has its own", bodies((await cli({})).data.messages) === "from the terminal");
 }
