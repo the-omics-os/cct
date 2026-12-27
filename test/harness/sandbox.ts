@@ -1,0 +1,319 @@
+// A private CCT: own HOME, CCT_DIR, port and broker, and agents that are real MCP servers under a fake host process.
+//
+//   const box = await sandbox({ broker: REPO });     // `broker` and `server`: a checkout (exportRef() gives an old one) or <package>/dist
+//   await box.startBroker();                         // before any agent, else a session starts a broker of its own
+//   const a = await box.agent("key-a"), b = await box.agent("key-b", { runtime: "codex" });
+//   await a.tool("cct_send_message", { to: b.id, message: "hello" });
+//   await box.close();                               // throws if a process is left; keeps the folder after a failure
+import { type ChildProcess, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { failures } from "./check.ts";
+import { alive, freePort, packageRoot, program, REPO, type Runtime, sleep, startedAt, until } from "./env.ts";
+import { type Done, type Env, Host, type Run } from "./host.ts";
+import { request } from "./http.ts";
+
+export type { Runtime } from "./env.ts";
+/**
+ * What the agent program does with the answer of a tool call:
+ * `accept` takes it, `swallow` drops it without a signal, `cancelBefore` and `cancelAfter` send a cancel notice before or after
+ * the answer, `close` ends the connection right after it. Except for `accept` the agent did not see the text that tool() returns.
+ */
+export type Fate = "accept" | "swallow" | "cancelBefore" | "cancelAfter" | "close";
+export interface AgentOptions {
+  runtime?: Runtime; repo?: string; env?: Env;
+  /** Arguments of the host program that ps shows, such as `-p`. */
+  args?: string[];
+  tty?: boolean;
+  /** Another agent whose host process also owns this server. */
+  host?: Agent;
+  clientInfo?: { name: string; version: string };
+  /** `false`: do not ask for the ID at the start, for sessions that must not have called a tool yet. */
+  identify?: boolean;
+}
+type Answer = { result?: any; error?: { code: number; message: string } };
+
+const CLIENTS: Record<Runtime, { name: string; version: string }> = {
+  claude: { name: "claude-code", version: "2.1.358" }, codex: { name: "codex-mcp-client", version: "0.177.4" },
+  os: { name: "os", version: "1.4.3" }, grok: { name: "grok-cli", version: "1.0.0" },
+};
+
+export class Agent {
+  id = "";
+  /** The MCP server runs and is connected. */
+  alive = false;
+  host!: Host;
+  serverPid = 0;
+  /** `initialize.instructions` and the complete answer of `tools/list`. */
+  instructions = "";
+  tools: { name: string; description?: string; inputSchema: any; annotations?: any }[] = [];
+  /** Every notification the server sent. */
+  readonly notices: { method: string; params?: any }[] = [];
+  /** `_meta` of each tool call. */
+  meta: () => object | undefined = () => undefined;
+  readonly runtime: Runtime;
+  readonly repo: string;
+  readonly env: Env;
+  private slot = 0;
+  private nextId = 1;
+  private calls = new Map<number, { ok(answer: Answer): void; fail(error: Error): void }>();
+  private exited: Promise<void> = Promise.resolve();
+  private onExit = () => {};
+
+  constructor(readonly box: Sandbox, readonly key: string, readonly options: AgentOptions, server: string, runtime: Runtime) {
+    this.runtime = options.runtime ?? runtime;
+    this.repo = options.repo ?? server;
+    this.env = box.checked({ ...box.env, ...this.runtimeEnv(), ...options.env });
+  }
+
+  /** What the program and the entry that `cct install` writes put into the environment of the server. */
+  private runtimeEnv(): Env {
+    if (this.runtime === "claude") return { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ID: this.key };
+    if (this.runtime === "grok") return { CCT_RUNTIME: "grok", GROK_SESSION_ID: this.key };
+    if (this.runtime === "os") return { CCT_RUNTIME: "os", AI_AGENT: "os", CCT_TOOL_SURFACE: "compact", CCT_OS_INBOX_BODY: "1" };
+    // Codex tells a server its session only in `_meta`. Servers before 0.3.0 read transcripts, or this variable instead.
+    return { CCT_RUNTIME: "codex", ...existsSync(join(packageRoot(this.repo), "session")) ? {} : { CCT_CODEX_SESSION_ID: this.key } };
+  }
+
+  get root(): string { return packageRoot(this.repo); }
+
+  /** Starts the server, in the same host if that still runs: the same session comes back. */
+  async start(): Promise<void> {
+    if (this.alive) throw new Error(`agent ${this.key} runs already`);
+    if (this.options.host) this.host = this.options.host.host;
+    if (!this.host?.alive) {
+      this.host = await Host.start(this.box.root, this.runtime, { env: this.env, args: this.options.args, tty: this.options.tty, cwd: this.box.work, record: (pid) => this.box.record(pid) });
+      this.box.hosts.add(this.host);
+      this.slot = 0;
+    }
+    if (this.runtime === "os") this.osMarker();
+    this.slot ||= this.host.slot((message) => this.onMessage(message));
+    this.exited = new Promise((ok) => { this.onExit = ok; });
+    this.host.say({ kind: "server", slot: this.slot, argv: [process.execPath, ...program(this.repo, "server")], env: this.env, cwd: this.box.work, log: join(this.box.root, `server-${this.key.replace(/[^\w.-]/g, "_")}.log`) });
+    this.alive = true;
+    const hello = await this.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: this.options.clientInfo ?? CLIENTS[this.runtime] });
+    this.instructions = hello.instructions ?? "";
+    this.notify("notifications/initialized");
+    this.tools = (await this.rpc("tools/list")).tools;
+    if (this.options.identify !== false) await this.identify();
+  }
+
+  /** os writes this file from the CCT extension; a simulated os with the real extension (os-host.ts) overwrites it. */
+  private osMarker(): void {
+    mkdirSync(join(this.env.CCT_DIR, "pidmaps"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(this.env.CCT_DIR, "pidmaps", `os_session_${this.host.pid}`), this.key, { mode: 0o600 });
+  }
+
+  /** Asks the server for its peer ID. */
+  async identify(): Promise<string> {
+    const old = this.has("cct_whoami");
+    const text = await this.tool(old ? "cct_whoami" : "cct", old ? {} : { action: "status" });
+    this.id = /\b[0-9a-f]{8}\b/.exec(text)?.[0] ?? "";
+    if (!this.id) throw new Error(`no peer ID in the answer of ${this.key}: ${text}`);
+    return this.id;
+  }
+  has(tool: string): boolean { return this.tools.some((entry) => entry.name === tool); }
+
+  private onMessage(message: any): void {
+    if (message.kind === "started") { this.serverPid = message.pid; this.box.record(message.pid); }
+    if (message.kind === "exit") {
+      this.alive = false;
+      for (const call of this.calls.values()) call.fail(new Error(`the server of ${this.key} ended`));
+      this.calls.clear();
+      this.onExit();
+    }
+    if (message.kind !== "rpc") return;
+    const data = JSON.parse(message.line);
+    if (data.method && data.id === undefined) this.notices.push(data);
+    else if (data.method) this.send({ id: data.id, result: {} });      // a ping
+    else { this.calls.get(data.id)?.ok(data); this.calls.delete(data.id); }
+  }
+  private send(message: object): void { this.host.say({ kind: "rpc", slot: this.slot, line: JSON.stringify({ jsonrpc: "2.0", ...message }) }); }
+  notify(method: string, params: object = {}): void { this.send({ method, params }); }
+
+  private open(method: string, params: object, ms: number): { id: number; answer: Promise<Answer> } {
+    const id = this.nextId++;
+    const answer = new Promise<Answer>((ok, fail) => {
+      if (!this.alive) return fail(new Error(`the server of ${this.key} does not run`));
+      const late = setTimeout(() => { this.calls.delete(id); fail(new Error(`no answer to ${method} from ${this.key} within ${ms} ms`)); }, ms);
+      this.calls.set(id, { ok: (value) => { clearTimeout(late); ok(value); }, fail: (error) => { clearTimeout(late); fail(error); } });
+      this.send({ id, method, params });
+    });
+    return { id, answer };
+  }
+  async rpc(method: string, params: object = {}, ms = 15_000): Promise<any> {
+    const { result, error } = await this.open(method, params, ms).answer;
+    if (error) throw new Error(`${method}: ${error.message}`);
+    return result;
+  }
+
+  /** The text of the answer; `cancelBefore` gives "" if the server sends none, as it should. */
+  async tool(name: string, args: object = {}, fate: Fate = "accept"): Promise<string> { return (await this.toolResult(name, args, fate)).text; }
+  async toolResult(name: string, args: object = {}, fate: Fate = "accept"): Promise<{ text: string; isError: boolean }> {
+    const _meta = this.meta();
+    const { id, answer } = this.open("tools/call", { name, arguments: args, ..._meta ? { _meta } : {} }, 15_000);
+    let given: Answer | undefined;
+    if (fate === "cancelBefore") {
+      this.notify("notifications/cancelled", { requestId: id, reason: "user" });
+      given = await Promise.race([answer, sleep(200).then(() => undefined)]);
+      if (!given) this.calls.get(id)?.ok({});
+    } else given = await answer;
+    if (fate === "cancelAfter") this.notify("notifications/cancelled", { requestId: id, reason: "user" });
+    if (fate === "close") await this.stop("EOF");
+    if (given?.error) return { text: given.error.message, isError: true };
+    return { text: (given?.result?.content ?? []).map((part: any) => part.text).join("\n"), isError: !!given?.result?.isError };
+  }
+
+  /** Ends the server only. `claude-exit`: the signals that Claude Code sends when it leaves. */
+  async stop(how: "EOF" | "SIGKILL" | "claude-exit" = "EOF"): Promise<void> {
+    if (!this.alive) return;
+    const signal = (name: string) => this.host.say({ kind: "signal", slot: this.slot, signal: name });
+    if (how === "EOF") this.host.say({ kind: "eof", slot: this.slot });
+    else if (how === "SIGKILL") signal("SIGKILL");
+    else { signal("SIGINT"); await sleep(100); signal("SIGTERM"); await sleep(400); signal("SIGKILL"); }
+    await Promise.race([this.exited, sleep(10_000).then(() => { throw new Error(`the server of ${this.key} did not end after ${how}`); })]);
+  }
+  /** SIGKILL of the agent program itself; start() then begins a new process with the same session. */
+  async killHost(): Promise<void> { await this.host.kill(); this.onMessage({ kind: "exit" }); }
+
+  /** Runs a script of the package (or an absolute path) with bash as a child of the host, so that $PPID is the host. */
+  hook(script: string, stdin: string, env: Env = {}): Promise<Done> { return this.run(["/bin/bash", isAbsolute(script) ? script : join(this.root, script)], { input: stdin, env }).done; }
+  /** Any program as a child of the host. */
+  run(argv: string[], o: { env?: Env; input?: string; limit?: number; output?(name: string, text: string): void } = {}): Run {
+    return this.host.run(argv, { ...o, env: this.box.checked({ ...this.env, ...o.env }), cwd: this.box.work });
+  }
+}
+
+export class Sandbox {
+  readonly root = realpathSync(mkdtempSync(join(tmpdir(), "cct-h-")));
+  /** The project folder of all agents. */
+  readonly work = join(this.root, "work");
+  readonly hosts = new Set<Host>();
+  /** Broken rules that a simulated program found; close() throws if there are any. */
+  readonly violations: string[] = [];
+  /** HOME, CCT_DIR, CCT_PORT, CCT_HOST, CCT_BROKER, PATH, and NODE_OPTIONS for guard.mjs. */
+  env!: Env;
+  brokerPid = 0;
+  private broker?: ChildProcess;
+  private brokerRepo: string;
+  private recorded = new Map<number, number>();
+  private used = false;
+  private onDie = () => { if (existsSync(this.root)) console.log(`     not closed, kept: ${this.root}`); };
+
+  constructor(private options: { broker?: string; server?: string; runtime?: Runtime } = {}) {
+    this.brokerRepo = options.broker ?? REPO;
+    process.once("exit", this.onDie);
+  }
+  async open(): Promise<this> {
+    const home = join(this.root, "home");
+    mkdirSync(join(home, ".cct"), { recursive: true, mode: 0o700 });
+    mkdirSync(this.work);
+    const guard = pathToFileURL(resolve(import.meta.dirname, "guard.mjs"));
+    guard.search = new URLSearchParams({ root: this.root, owner: String(process.pid) }).toString();
+    // bin/ holds the fake programs, so a server that looks for `codex` never finds a real one.
+    this.env = { HOME: home, CCT_DIR: join(home, ".cct"), CCT_HOST: "127.0.0.1", PATH: `${join(this.root, "bin")}:${process.env.PATH}`, NODE_OPTIONS: `--import ${guard.href}` };
+    await this.choosePort();
+    return this;
+  }
+  private async choosePort(): Promise<void> {
+    this.env.CCT_PORT = String(await freePort());
+    this.env.CCT_BROKER = this.url;
+  }
+
+  get url(): string { return `http://127.0.0.1:${this.env.CCT_PORT}`; }
+  get dir(): string { return this.env.CCT_DIR; }
+
+  /** Refuses an environment that leads out of the sandbox. */
+  checked(env: Env): Env {
+    for (const name of ["HOME", "CCT_DIR"]) if (!env[name]?.startsWith(this.root + sep)) throw new Error(`${name} is outside the sandbox: ${env[name]}`);
+    if (env.CCT_PORT === "7888" || /:7888\b/.test(env.CCT_BROKER ?? "")) throw new Error("a test must not use the default broker port");
+    return env;
+  }
+
+  /** Remembers a process that must be gone when the sandbox closes. */
+  record(pid: number): void { if (pid) this.recorded.set(pid, Date.now()); }
+
+  async startBroker(o: { repo?: string; env?: Env } = {}): Promise<void> {
+    if (this.broker) throw new Error("the broker runs already");
+    this.brokerRepo = o.repo ?? this.brokerRepo;
+    const path = join(this.root, "broker.log");
+    for (let attempt = 1; ; attempt++) {
+      const log = openSync(path, "a", 0o600);
+      const child = spawn(process.execPath, program(this.brokerRepo, "broker"), { env: this.checked({ ...this.env, ...o.env }), cwd: this.root, stdio: ["ignore", log, log] });
+      closeSync(log);
+      let ended = false;
+      child.once("exit", () => { ended = true; if (this.broker === child) this.broker = undefined; });
+      try {
+        await until("the broker answers", async () => ended || (await request(`${this.url}/health`, { method: "GET", ms: 1_000 })).status === 200, 5_000);
+        if (!ended) { this.broker = child; this.brokerPid = child.pid!; this.record(child.pid!); return; }
+      } catch { child.kill("SIGKILL"); }
+      const text = readFileSync(path, "utf8");
+      // Somebody else took the port since it was chosen. Agents know the old one, so this works only before the first.
+      if (ended && !this.used && attempt < 5 && (child.exitCode === 3 || text.includes("EADDRINUSE"))) { await this.choosePort(); continue; }
+      throw new Error(`the broker did not start (exit ${child.exitCode}):\n${text}`);
+    }
+  }
+  async stopBroker(signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<void> {
+    const child = this.broker;
+    if (!child) return;
+    const gone = new Promise<void>((ok) => child.once("exit", () => ok()));
+    child.kill(signal);
+    await Promise.race([gone, sleep(5_000).then(() => { throw new Error(`the broker ignored ${signal}`); })]);
+  }
+  /** The broker that startBroker() started still runs. */
+  get brokerAlive(): boolean { return !!this.broker; }
+
+  async agent(key: string, o: AgentOptions = {}): Promise<Agent> {
+    this.used = true;
+    const agent = new Agent(this, key, o, this.options.server ?? this.brokerRepo, this.options.runtime ?? "claude");
+    await agent.start();
+    return agent;
+  }
+
+  /** The token of this machine, "" as long as the broker is older than 0.3.0. */
+  get token(): string { try { return readFileSync(join(this.dir, "token"), "utf8").trim(); } catch { return ""; } }
+
+  /**
+   * An HTTP client without a session. It calls as a new client, with token and version headers; `old`: as 0.2.x does, with neither.
+   * Returns the envelope `{ok, data}` or `{ok, error, code}` and the HTTP status.
+   */
+  async post(path: string, body: object = {}, o: { old?: boolean; token?: string; method?: string } = {}): Promise<{ ok: boolean; data?: any; error?: string; code?: string; details?: any; status: number }> {
+    const token = o.token ?? (o.old ? "" : this.token);
+    const method = o.method ?? "POST";
+    const headers: Env = { "Content-Type": "application/json", ...token ? { Authorization: `Bearer ${token}` } : {}, ...o.old ? {} : { "X-CCT-Version": "0.3.0", "X-CCT-Protocol": "2" } };
+    const reply = await request(this.url + path, { method, headers, body: method === "GET" ? undefined : JSON.stringify(body) });
+    return { ...reply.json, status: reply.status };
+  }
+
+  private leftover(): Map<number, string> {
+    const known = new Map([...this.recorded].map(([pid, at]) => [pid, { at, name: "" }]));
+    try {
+      for (const line of readFileSync(join(this.root, "pids"), "utf8").trim().split("\n")) {
+        const [pid, at, name] = line.split(" ");
+        known.set(Number(pid), { at: Number(at), name });
+      }
+    } catch { /* No Node process was started. */ }
+    const left = new Map<number, string>();
+    // The start time tells whether the PID still is our process; ps knows whole seconds only.
+    for (const [pid, { at, name }] of known) if (alive(pid) && Math.abs(startedAt(pid) - at) < 3_000) left.set(pid, name);
+    return left;
+  }
+
+  /** Ends hosts, then the broker. Throws if a process was left (it is killed) or a simulator found a broken rule. */
+  async close(o: { keep?: boolean } = {}): Promise<void> {
+    process.removeListener("exit", this.onDie);
+    await Promise.all([...this.hosts].map((host) => host.quit()));
+    await this.stopBroker();
+    let left = this.leftover();
+    for (let i = 0; left.size && i < 20; i++) { await sleep(100); left = this.leftover(); }
+    for (const pid of left.keys()) try { process.kill(pid, "SIGKILL"); } catch { /* It just ended. */ }
+    const problems = [...left].map(([pid, name]) => `process ${pid} ${name} was left`).concat(this.violations);
+    if (o.keep || problems.length || failures()) console.log(`     kept: ${this.root}`);
+    else rmSync(this.root, { recursive: true, force: true });
+    if (problems.length) throw new Error(`sandbox: ${problems.join("; ")}`);
+  }
+}
+
+export async function sandbox(o: { broker?: string; server?: string; runtime?: Runtime } = {}): Promise<Sandbox> { return new Sandbox(o).open(); }
