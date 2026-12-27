@@ -133,6 +133,27 @@ try {
   check("a hook that always blocks fails too", line(r.out, "FAIL", "hook.claude", "does not stay quiet"), r.all);
   copyFileSync(join(REPO, "hook.sh"), join(repo, "hook.sh"));
 
+  // --- os, whose entries are written by hand here, because its installer needs the os package ---
+  const agent = join(home, ".os/agent"), adapter = join(home, ".pi/agent");
+  mkdirSync(agent, { recursive: true });
+  mkdirSync(adapter, { recursive: true });
+  const os = (env: Record<string, string>, extension = join(repo, "os-extension.ts")) => {
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [extension] }));
+    writeFileSync(join(adapter, "mcp.json"), JSON.stringify({ mcpServers: { cct: { command: process.execPath, args: [join(repo, "dist/server.js")], env } } }));
+    return doctor().out;
+  };
+  const env = { CCT_RUNTIME: "os", CCT_OS_INBOX_BODY: "1" };
+  out = os(env);
+  check("os as installed", line(out, "OK", "config.os"), out);
+  out = os({ ...env, CCT_BROKER: "http://elsewhere:1" });
+  check("os with another address in its entry", line(out, "WARN", "config.os", "Kept CCT_BROKER"), out);
+  out = os({});
+  check("os with an entry that differs", line(out, "WARN", "config.os", "run: cct install --os"), out);
+  out = os(env, join(work, "cct-gone/os-extension.ts"));
+  check("os with an extension that is gone", line(out, "FAIL", "config.os", "cct-gone/os-extension.ts"), out);
+  rmSync(join(home, ".os"), { recursive: true });
+  rmSync(join(home, ".pi"), { recursive: true });
+
   // --- a checkout ---
   mkdirSync(join(repo, ".git"));
   r = doctor();
