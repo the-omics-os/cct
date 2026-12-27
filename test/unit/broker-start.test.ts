@@ -122,7 +122,7 @@ console.log("--- Warm restart");
   await sleep(100);
   const lock = new DatabaseSync(file("broker.lock.db"));
   let free = 0;
-  for (let i = 0; i < 40; i++) { try { lock.exec("BEGIN IMMEDIATE; COMMIT"); free++; } catch { /* The successor holds it for a moment. */ } await sleep(5); }
+  for (let i = 0; i < 40; i++) { try { lock.exec("BEGIN IMMEDIATE; COMMIT"); free++; } catch { if (lock.isTransaction) lock.exec("ROLLBACK"); /* The successor holds it for a moment. */ } await sleep(5); }
   lock.close();
   check("a waiting successor does not keep the lock", free > 0, `${free} of 40`);
   stranger.closeAllConnections();
