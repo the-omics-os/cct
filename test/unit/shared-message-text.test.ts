@@ -356,7 +356,7 @@ test("byte limits", () => {
 
 test("a full page stays within its limit", () => {
   const long = { from_name: "n".repeat(40), pool_name: "p".repeat(64), to_id: me.id, to_you: true, reply_to: 1_234_567 };
-  for (const body of ["x".repeat(3_000), "\u2028".repeat(1_000), "ab\r\n".repeat(700), "ok"]) {
+  for (const body of ["x".repeat(3_000), "x".repeat(400), "\u2028".repeat(1_000), "ab\r\n".repeat(700), "ok"]) {
     const unread = Array.from({ length: 200 }, (_, i) => ({ ...message({ ...long, message_id: 1_000_000 + i, body }), broadcast: false }));
     const { rest, set_aside } = setAside(unread), { page, waiting } = takePage(rest);
     const text = checkText({ id: me.id, name: "n".repeat(40) }, { messages: page, waiting, set_aside }, { now: NOW, again: new Set(page.map((m) => m.message_id)) });
