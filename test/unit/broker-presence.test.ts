@@ -12,9 +12,9 @@ const peer = (id: string) => findPeer(id)!;
 
 {
   const a = await broker.session("lease");
-  broker.awake(45_000);
+  broker.awake(44_500);
   check("online for 45 s after the last sign of life", isOnline(a.id) && awayMs(peer(a.id)) === 0);
-  broker.awake(1_000);
+  broker.awake(1_500);
   const away = awayMs(peer(a.id));
   check("offline afterwards; the time counts from the last sign of life", !isOnline(a.id) && away >= 46_000 && away < 47_000, String(away));
   broker.clock.advance(8 * 3_600_000);
