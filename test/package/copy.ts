@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { REPO } from "../harness/env.ts";
 
-export const scratch = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `cct-${name}-`)));
+// A space, because a home folder may have one, and no "cct-", because that name alone makes a file ours.
+export const scratch = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `test ${name} `)));
 export const LOADER = pathToFileURL(join(REPO, "node_modules/tsx/dist/loader.mjs")).href;
 
 export function packageCopy(to: string): string {

@@ -132,7 +132,41 @@ try {
   cli(a, ["uninstall", "--codex"], h.env);
   check("uninstall removes the server, its subtables and every hook", !h.read(".codex/config.toml").includes("mcp_servers.cct") && !h.read(".codex/config.toml").includes("hooks."), h.read(".codex/config.toml"));
 
-  for (const [name, bad] of [["a dotted key", 'mcp_servers.cct.command = "x"\n'], ["an inline table", "features = { a = 1 }\n"], ["an open string", 'x = """\n']]) {
+  // Everything of the user around and between our tables, with both kinds of line ends.
+  const user = `[features]\ncodex_hooks = true # mine\n\n# server\n\n# two folders\n[projects."/w/c#/[slug]"]\ntrust_level = "trusted"\n\n# not ours\n[mcp_servers."cct.dev"]\ncommand = "d" # it's\n`;
+  const ours = `[mcp_servers.cct] # ours\ncommand = "npx" # note\nargs = ["tsx", "/old/cct/server.ts"]\nenv_vars = [\n  "MINE", # not "CODEX_SESSION_ID"\n]\n\n`;
+  const hook = `\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "/old dir/cct/hook-codex.sh"\n`;
+  for (const [name, end] of [["LF", "\n"], ["CRLF", "\r\n"]]) {
+    h = home();
+    const lines = (part: string) => part.replaceAll("\n", end);
+    h.write(".codex/config.toml", lines(user.replace("# two folders", `${ours}# two folders`) + hook));
+    r = cli(a, ["install", "--codex"], h.env);
+    text = h.read(".codex/config.toml");
+    const count = (part: string) => text.split(part).length - 1;
+    check(`${name}: install changes keys in place and adds none twice`, r.code === 0 && count("codex_hooks") === 1 && count("command = \"npx\"") === 0
+      && count("# note") === 1 && count("env_vars") === 1 && count('"CODEX_SESSION_ID"') === 2 && count("/old") === 0, r.all + text);
+    cli(a, ["install", "--codex"], h.env);
+    check(`${name}: a second install writes nothing`, h.read(".codex/config.toml") === text);
+    cli(a, ["uninstall", "--codex"], h.env);
+    check(`${name}: uninstall leaves every table and comment of the user`, h.read(".codex/config.toml") === lines(user), JSON.stringify(h.read(".codex/config.toml")));
+  }
+
+  h = home();
+  h.write(".codex/config.toml", '[mcp_servers.cct.env]\nMINE = "1"\n');
+  cli(a, ["install", "--codex"], h.env);
+  text = h.read(".codex/config.toml");
+  check("an env table without its server is used, not defined twice", text.startsWith('[mcp_servers.cct.env]\nMINE = "1"\nCCT_RUNTIME = "codex"\n') && !text.includes("env = "), text);
+
+  h = home();
+  h.write(".codex/config.toml", 'x = """\n');
+  h.write(".claude/settings.json", '{\r\n\t"a": 1\r\n}');
+  r = cli(a, ["install", "--codex", "--grok", "--claude"], h.env);
+  check("a broken file stops only its runtime", r.code === 1 && r.err.includes("config.toml") && existsSync(h.at(".grok/hooks/cct.json")) && !h.json(".cct/install.json").runtimes.codex, r.all);
+  text = h.read(".claude/settings.json");
+  check("JSON keeps its indent and line ends", text.startsWith('{\r\n\t"a": 1,\r\n\t"hooks"') && !/[^\r]\n/.test(text) && text.endsWith("}"), JSON.stringify(text.slice(0, 80)));
+
+  for (const [name, bad] of [["a dotted key", 'mcp_servers.cct.command = "x"\n'], ["an inline table", "features = { a = 1 }\n"], ["an open string", 'x = """\n'],
+    ["dotted env keys", '[mcp_servers.cct]\nenv.A = "1"\n'], ["a header it cannot read", "[a b]\n"]]) {
     h = home();
     h.write(".codex/config.toml", bad);
     r = cli(a, ["install", "--codex"], h.env);
@@ -151,6 +185,10 @@ try {
   check("Claude alone beside grok hooks warns", r.out.includes("cct install --grok"), r.all);
   r = cli(a, ["uninstall", "--claude"], h.env);
   check("Claude uninstall warns that grok loses the entry", r.out.includes("grok hooks remain"), r.all);
+  h.write(".cct/config.json", JSON.stringify({ broker: "http://10.0.0.1:1", token: "s".repeat(20) }));
+  h.write(".grok/config.toml", text.replace('env = {', `env = { CCT_BROKER = "http://10.0.0.1:1", CCT_TOKEN = "${"s".repeat(20)}",`));
+  cli(a, ["install", "--grok"], h.env);
+  check("copies of the address and token leave the grok entry too", h.read(".grok/config.toml") === text, h.read(".grok/config.toml"));
   cli(a, ["uninstall", "--grok"], h.env);
   check("grok uninstall removes its hooks and sections", !existsSync(h.at(".grok/hooks/cct.json")) && h.read(".grok/config.toml").trim() === "", h.read(".grok/config.toml"));
   h.write(".grok/hooks/cct.json", '{"mine": 1}');
@@ -162,7 +200,7 @@ try {
   r = cli(a, ["config", "set", "broker", "http://8.8.8.8:7888"], h.env);
   const warned = cli(a, ["config", "set", "token", "k".repeat(20)], h.env);
   check("config warns about a token over public http and masks it", warned.out.includes("crosses the network unencrypted") && !warned.all.includes("k".repeat(20))
-    && (lstatSync(h.at(".cct/config.json")).mode & 0o777) === 0o600, r.all + warned.all);
+    && (lstatSync(h.at(".cct/config.json")).mode & 0o777) === 0o600 && (lstatSync(h.at(".cct")).mode & 0o777) === 0o700, r.all + warned.all);
   r = cli(a, ["config"], h.env);
   check("config show names the mode", r.out.includes("Mode: remote") && !r.out.includes("k".repeat(20)), r.all);
   cli(a, ["config", "set", "strict", "on"], h.env);

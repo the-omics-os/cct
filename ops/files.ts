@@ -1,7 +1,7 @@
 // Every write to a configuration file, and the rule that says which entries are ours.
 import {
   closeSync, copyFileSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
-  realpathSync, renameSync, statSync, unlinkSync, writeSync, chmodSync,
+  realpathSync, renameSync, statSync, unlinkSync, writeFileSync, chmodSync, existsSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -42,11 +42,15 @@ export function writeTarget(path: string, depth = 0): string {
   }
 }
 
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 export function readText(path: string): string | null {
   try {
-    return readFileSync(path, "utf-8");
+    return UTF8.decode(readFileSync(path));
   } catch (error: any) {
     if (error.code === "ENOENT") return null;
+    // Read with replacement characters, it would be written back damaged.
+    if (error.code === "ERR_ENCODING_INVALID_ENCODED_DATA") throw new Fail(`${path} is not valid UTF-8; nothing changed.`);
     throw error;
   }
 }
@@ -88,7 +92,7 @@ export function apply(planned: Planned, { beforeRename }: { beforeRename?: () =>
         const fileMode = mode ?? (before === null ? 0o600 : statSync(target).mode & 0o777);
         const file = openSync(temporary, "w", fileMode);
         try {
-          writeSync(file, after);
+          writeFileSync(file, after); // writeSync may stop halfway on a full disk without an error
           fsyncSync(file);
         } finally {
           closeSync(file);
@@ -149,7 +153,10 @@ export function isOwnedFile(path: string, names: readonly string[]): boolean {
   const folder = dirname(path);
   const root = basename(folder) === "dist" ? dirname(folder) : folder;
   if (folder === HOOK_LINK || installedRoots().includes(root)) return true;
-  if (packageName(folder) === "@omicsos/cct") return true;
+  const owner = packageName(folder);
+  if (owner === "@omicsos/cct") return true;
+  // The name of a folder only speaks for a deleted installation, not for a program of somebody else that is still there.
+  if (owner !== undefined && owner !== "cct" && existsSync(path)) return false;
   return folder.split(sep).some((part) => part === "cct" || part.startsWith("cct-")) || root.endsWith(join("@omicsos", "cct"));
 }
 
@@ -160,6 +167,7 @@ export function ownedScript(command: unknown): string | undefined {
   if (typeof command !== "string") return;
   const words = [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
   if (/^(\/(usr\/)?bin\/)?(ba)?sh$/.test(words[0] ?? "")) words.shift();
-  const script = expandHome(words[0] ?? "");
-  return isOwnedFile(script, HOOK_SCRIPTS) ? script : undefined;
+  // 0.2.x wrote Codex hooks without quotes, also when the path has spaces.
+  const whole = /\s\//.test(command) ? "" : command;
+  return [words[0] ?? "", whole].map((path) => expandHome(path)).find((path) => isOwnedFile(path, HOOK_SCRIPTS));
 }

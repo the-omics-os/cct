@@ -44,8 +44,29 @@ try {
   foreign.kill("SIGKILL");
   await until("the foreign listener is gone", () => !listeners().length);
 
+  // Somebody else's broker.ts: the name of the file proves nothing, and a silent one is ours only by broker.json.
+  const theirs = join(work, "their", "broker.ts");
+  mkdirSync(join(work, "their"));
+  writeFileSync(theirs, `require("node:http").createServer((q, s) => { if (process.argv[2] === "answers") s.end('{"ok":true,"data":{"status":"ok"}}'); }).listen(${port}, "127.0.0.1", () => console.log("up"));`);
+  for (const [how, name] of [["answers", "another /broker.ts"], ["silent", "a silent /broker.ts without our broker.json"]]) {
+    rmSync(join(dir, "broker.json"), { force: true });
+    const other = spawn(process.execPath, [theirs, how], { env: b.env, stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise((ok) => other.stdout.once("data", ok));
+    r = run("kill", "--force");
+    check(`kill spares ${name}`, r.code === 1 && r.err.includes("which is not a CCT broker") && alive(other.pid!), r.all);
+    if (how === "silent") {
+      rmSync(join(dir, "stub-starts"), { force: true });
+      const s = session("console.log(await b.reviveBroker());");
+      check("a running session starts no broker after a timeout", s.stdout.trim() === "false" && !existsSync(join(dir, "stub-starts")), s.stdout + s.stderr);
+    }
+    other.kill("SIGKILL");
+    await until("the other broker is gone", () => !listeners().length);
+  }
+
   stub({ ignoreTerm: true });
   run("start");
+  r = run("kill", "--help");
+  check("kill with an unknown option stops nothing", r.code === 1 && r.err.includes("Usage: cct kill [--force]") && !existsSync(join(dir, "broker.stopped")) && listeners().length === 1, r.all);
   r = run("kill");
   check("a broker that ignores SIGTERM is reported", r.code === 1 && r.err.includes("--force"), r.all);
   r = run("kill", "--force");
@@ -66,6 +87,17 @@ try {
     && new RegExp(`Broker 0\\.3\\.0 \\(PID ${before}\\) stopped\\. Broker started \\(0\\.3\\.0, port ${port}\\)\\. No answer for \\d+ ms\\.`).test(r.out), r.all);
 
   before = listeners()[0];
+  stub({ slow: 1_500 });
+  rmSync(join(dir, "stub-starts"), { force: true });
+  const late = spawn(process.execPath, ["--import", LOADER, join(repo, "cli.ts"), "restart"], { env: b.env, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const stream of [late.stdout, late.stderr]) stream.on("data", (text) => { said += text; });
+  await until("the successor runs", () => existsSync(join(dir, "stub-starts")));
+  process.kill(before, "SIGKILL");
+  await until("restart ends", () => late.exitCode !== null, 20_000);
+  check("restart survives the death of the old broker while it waits", late.exitCode === 0 && said.includes("Broker started (0.3.0") && listeners().length === 1, said);
+
+  before = listeners()[0];
   stub({ fail: true });
   r = run("restart");
   check("a successor that fails leaves the old broker running", r.code === 1 && alive(before) && r.err.includes("the old one continues"), r.all);
@@ -80,7 +112,6 @@ try {
   run("kill");
 
   stub({ auth: "lan" });
-  writeFileSync(join(dir, "stub.json"), JSON.stringify({ auth: "lan" }));
   run("start");
   before = listeners()[0];
   r = run("restart");
@@ -109,7 +140,8 @@ try {
   run("start");
   r = run("lan-start", "--bind", "127.0.0.1");
   const generated = /Generated token: ([0-9a-f]{64})/.exec(r.out)?.[1];
-  check("lan-start beside a running broker only stores", r.code === 0 && r.out.includes("Stored. Apply with: cct restart") && config().host === "127.0.0.1" && config().lan_token === generated && !config().token, r.all);
+  check("lan-start beside a running broker only stores", r.code === 0 && r.out.includes("Stored. Apply with: cct restart") && config().host === "127.0.0.1" && config().lan_token === generated && !config().token
+    && r.out.includes("set broker https://"), r.all);
   r = run("restart");
   check("restart applies the stored settings", r.code === 0 && r.out.includes("Broker started"), r.all);
   r = run("start", "--local");

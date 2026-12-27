@@ -3,7 +3,7 @@
 import { Fail } from "./files.ts";
 
 export interface Table {
-  /** Dotted name without quotes; "" for the part before the first header. */
+  /** Dotted name without quotes, a dot inside quotes as \0; "" for the part before the first header. */
   name: string;
   array: boolean;
   /** Comments and blank lines above the header. */
@@ -45,15 +45,24 @@ function scan(line: string, state: State): number {
   return line.length;
 }
 
-const dotted = (name: string) => [...name.matchAll(/"([^"]*)"|'([^']*)'|([^.\s]+)/g)].map((m) => m[1] ?? m[2] ?? m[3]).join(".");
-const blank = (line: string) => /^\s*(#.*)?$/.test(line);
+// "s" everywhere: in a CRLF file every line ends with \r, which "." does not match without it.
+const KEY = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const NAME = String.raw`${KEY}(?:\s*\.\s*${KEY})*`;
+const HEADER = new RegExp(String.raw`^\s*(\[\[?)\s*(${NAME})\s*\]\]?\s*(?:#.*)?$`, "s");
+const ENTRY = new RegExp(String.raw`^\s*(${NAME})\s*=\s*(.*)$`, "s");
+const dotted = (name: string) => [...name.matchAll(new RegExp(KEY, "g"))]
+  .map(([part]) => (/^["']/.test(part) ? part.slice(1, -1).replaceAll(".", "\0") : part)).join(".");
+const blank = (line: string) => /^\s*(#.*)?$/s.test(line);
 
 export function parseToml(path: string, text: string): Toml {
   const refuse = (why: string): never => { throw new Fail(`Cannot edit ${path}: ${why}. Nothing changed.`); };
   const tables: Table[] = [{ name: "", array: false, lead: [], head: null, body: [] }];
   const state: State = { quote: "", depth: 0 };
   for (const line of text.split("\n")) {
-    const header = !state.quote && state.depth === 0 && /^\s*(\[\[?)\s*([^\[\]#=]+?)\s*\]\]?\s*(#.*)?\r?$/.exec(line);
+    const outside = !state.quote && state.depth === 0;
+    const header = outside && HEADER.exec(line);
+    // Taken for a part of the table before it, it would be removed together with that table.
+    if (outside && !header && /^\s*\[/.test(line)) refuse(`this is no table header: ${line.trim()}`);
     if (header) {
       const previous = tables.at(-1)!, lead: string[] = [];
       while (previous.body.length && blank(previous.body.at(-1)!)) lead.unshift(previous.body.pop()!);
@@ -90,7 +99,7 @@ export function entries(table: Table): Entry[] {
   const found: Entry[] = [];
   const state: State = { quote: "", depth: 0 };
   for (let i = 0; i < table.body.length; i++) {
-    const match = /^\s*((?:"[^"]*"|'[^']*'|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"[^"]*"|'[^']*'|[A-Za-z0-9_-]+))*)\s*=\s*(.*)$/.exec(table.body[i]);
+    const match = ENTRY.exec(table.body[i]);
     if (!match) { scan(table.body[i], state); continue; }
     const start = i;
     scan(match[2], state);
@@ -114,7 +123,9 @@ export const entry = (table: Table, key: string) => entries(table).find((e) => e
 export function setLine(table: Table, key: string, line: string): void {
   const present = entry(table, key);
   if (present) {
-    table.body.splice(present.start, present.end - present.start, line);
+    const last = table.body[present.end - 1];
+    const comment = present.end - present.start === 1 ? last.slice(scan(last, { quote: "", depth: 0 })) : "";
+    table.body.splice(present.start, present.end - present.start, comment ? `${line} ${comment}` : line);
     return;
   }
   let at = table.body.length;
@@ -129,13 +140,15 @@ export function addToArray(table: Table, key: string, wanted: readonly string[])
     setLine(table, key, `${key} = [${wanted.map((word) => JSON.stringify(word)).join(", ")}]`);
     return;
   }
-  const text = table.body.slice(present.start, present.end).join("\n");
-  const missing = wanted.filter((word) => !text.includes(JSON.stringify(word)) && !text.includes(`'${word}'`));
+  const lines = table.body.slice(present.start, present.end), text = lines.join("\n");
+  const following: State = { quote: "", depth: 0 };
+  const code = lines.map((line) => line.slice(0, scan(line, following))).join("\n");
+  const missing = wanted.filter((word) => !code.includes(JSON.stringify(word)) && !code.includes(`'${word}'`));
   if (!missing.length) return;
   // Find the closing bracket and the last character of code before it.
   const state: State = { quote: "", depth: 0 };
   let offset = 0, last = -1, close = -1;
-  for (const line of text.split("\n")) {
+  for (const line of lines) {
     const end = scan(line, { ...state });
     for (let i = 0; i < end; i++) {
       const before = state.depth;
@@ -166,8 +179,7 @@ export function removeTables(toml: Toml, owned: (table: Table, index: number) =>
   toml.tables.forEach((table, index) => {
     if (table.head !== null && owned(table, index)) {
       const lead = [...table.lead];
-      if (lead.at(-1) === "") lead.pop();
-      // Comments inside a removed table belong to what follows it.
+      if (lead.at(-1)?.trim() === "") lead.pop();
       carried.push(...lead);
       return;
     }
@@ -180,7 +192,7 @@ export function removeTables(toml: Toml, owned: (table: Table, index: number) =>
 }
 
 /** Appends a block of lines that starts with a header. */
-export function appendBlock(path: string, text: string, block: readonly string[]): string {
+export function appendBlock(text: string, block: readonly string[]): string {
   const head = text && !text.endsWith("\n") ? `${text}\n` : text;
   return `${head}${head ? "\n" : ""}${block.join("\n")}\n`;
 }

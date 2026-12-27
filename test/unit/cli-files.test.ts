@@ -50,12 +50,23 @@ try {
   atomicEdit({ path: join(dir, "new"), transform: () => null });
   check("a removed file leaves a backup", !readdirSync(dir).includes("new") && names("new.cct-").length === 1);
 
+  const latin = Buffer.from([0x23, 0xe9, 0x0a]);
+  writeFileSync(join(dir, "latin"), latin);
+  error = "";
+  try { atomicEdit({ path: join(dir, "latin"), transform: (text) => `${text}x` }); } catch (e) { error = (e as Error).message; }
+  check("a file that is not UTF-8 is refused, not damaged", error.includes("is not valid UTF-8") && readFileSync(join(dir, "latin")).equals(latin), error);
+
   mkdirSync(join(dir, "pkg"));
   writeFileSync(join(dir, "pkg/package.json"), '{"name":"@omicsos/cct"}');
   check("a script beside our package.json is ours", isOwnedFile(join(dir, "pkg/hook.sh"), ["hook.sh"]));
   check("a script in a folder named cct is ours, even if it is gone", ownedScript('bash "/gone/cct-old/hook.sh"') !== undefined
     && ownedScript("/gone/lib/node_modules/@omicsos/cct/wait.sh --hook") !== undefined);
-  check("other scripts are not", ["bash /opt/x/webhook.sh", "bash /opt/x/hook.sh", "/gone/cct/my-hook.sh", "echo /gone/cct/hook.sh", "hook.sh"]
+  check("also behind a path with spaces that nobody quoted", ownedScript("/old dir/cct/hook-codex.sh") !== undefined);
+  mkdirSync(join(dir, "cct-dashboard"));
+  writeFileSync(join(dir, "cct-dashboard/package.json"), '{"name":"dashboard"}');
+  writeFileSync(join(dir, "cct-dashboard/hook.sh"), "");
+  check("a living program of somebody else in a folder named cct-* is not ours", !isOwnedFile(join(dir, "cct-dashboard/hook.sh"), ["hook.sh"]));
+  check("other scripts are not", ["bash /opt/x/webhook.sh", "bash /opt/x/hook.sh", "/gone/cct/my-hook.sh", "echo /gone/cct/hook.sh", "/opt/run /gone/cct/hook.sh", "hook.sh"]
     .every((command) => ownedScript(command) === undefined));
 } finally {
   rmSync(dir, { recursive: true, force: true });

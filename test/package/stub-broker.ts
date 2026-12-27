@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const dir = process.env.CCT_DIR!;
 const json = (name: string): any => { try { return JSON.parse(readFileSync(join(dir, name), "utf8")); } catch { return {}; } };
-/** old: as 0.2.x. auth: of /health. sessions: client versions in /status. fail: exit 1. ignoreTerm: survive SIGTERM. */
+/** old: as 0.2.x. auth: of /health. sessions: client versions in /status. fail: exit 1. ignoreTerm: survive SIGTERM. slow: ms before it waits. */
 const stub = json("stub.json"), config = json("config.json");
 const port = Number(process.env.CCT_PORT);
 const local = process.env.CCT_LOCAL === "1";
@@ -55,6 +55,7 @@ const server = createServer((request, response) => {
 });
 
 const waitMs = Number(process.env.CCT_WAIT_PORT_MS ?? 0);
+await new Promise((ok) => setTimeout(ok, stub.slow ?? 0));
 if (waitMs && !stub.old) appendFileSync(join(dir, "broker.log"), `${new Date().toISOString()} info event=waiting pid=${process.pid}\n`);
 const deadline = Date.now() + waitMs;
 let lock: DatabaseSync | undefined;

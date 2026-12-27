@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { CODEX_HOME } from "../../shared/constants.ts";
 import { installArgs, nodeCommand, PKG_ROOT } from "../../shared/paths.ts";
-import { ownedScript, type Edit } from "../files.ts";
+import { Fail, ownedScript, type Edit } from "../files.ts";
 import {
-  addToArray, appendBlock, entry, parseToml, printToml, removeTables, setLine, stringValue, type Table, type Toml,
+  addToArray, appendBlock, entries, entry, parseToml, printToml, removeTables, setLine, stringValue, type Table, type Toml,
 } from "../toml-edit.ts";
 import { DEFAULT_URL, hookCommand, reportForeign, rowsOf, withoutCopies, type Change, type Context, type Notes } from "./common.ts";
 
@@ -44,7 +44,7 @@ function setHooks(path: string, text: string, context: Context): string {
   removeTables(toml, (table) => gone.has(table));
   let out = printToml(toml);
   for (const row of rows) {
-    out = appendBlock(path, out, [
+    out = appendBlock(out, [
       `[[hooks.${row.event}]]`, ...(row.matcher === undefined ? [] : [`matcher = ${q(row.matcher)}`]), "",
       `[[hooks.${row.event}.hooks]]`, 'type = "command"', `command = ${q(hookCommand(context.dir, row))}`, `timeout = ${row.timeout}`,
     ]);
@@ -54,7 +54,7 @@ function setHooks(path: string, text: string, context: Context): string {
 
 /** The pairs of an inline table with string values; null if it holds anything else. */
 function inlineStrings(value: string): Record<string, string> | null {
-  const inner = /^\s*\{(.*)\}\s*(#.*)?$/.exec(value)?.[1];
+  const inner = /^\s*\{(.*)\}\s*(#.*)?$/s.exec(value)?.[1];
   if (inner === undefined) return null;
   const pair = /\s*(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(,|$)/y;
   const found: Record<string, string> = {};
@@ -66,26 +66,8 @@ function inlineStrings(value: string): Record<string, string> | null {
   return found;
 }
 
-function setServer(path: string, text: string, notes: Notes): string {
-  let toml = parseToml(path, text);
-  let server = toml.tables.find((t) => t.name === "mcp_servers.cct");
-  const own = [
-    `command = ${q(nodeCommand())}`,
-    `args = [${installArgs("server").map(q).join(", ")}]`,
-    `cwd = ${q(PKG_ROOT)}`,
-  ];
-  if (!server) {
-    return appendBlock(path, text, [
-      "[mcp_servers.cct]", ...own, "startup_timeout_sec = 10", "tool_timeout_sec = 30",
-      `env = { CCT_RUNTIME = "codex" }`, `env_vars = [${ENV_VARS.map(q).join(", ")}]`,
-    ]);
-  }
-  const previous = /\[[\s\S]*\]/.exec(entry(server, "args")?.value ?? "")?.[0] ?? "";
-  if (!/server\.(ts|js)["']/.test(previous)) reportForeign({ command: stringValue(entry(server, "command")?.value), args: previous }, path, notes);
-  for (const line of own) setLine(server, line.slice(0, line.indexOf(" ")), line);
-  for (const [key, value] of [["startup_timeout_sec", 10], ["tool_timeout_sec", 30]] as const) {
-    if (!entry(server, key)) setLine(server, key, `${key} = ${value}`);
-  }
+/** Names the runtime in the environment of a server and removes copies of the address and token. */
+export function setEnv(toml: Toml, server: Table, path: string, runtime: string, notes: Notes, defaultUrl?: string): void {
   const envTable = toml.tables.find((t) => t.name === "mcp_servers.cct.env");
   if (envTable) {
     const present: Record<string, string> = {};
@@ -93,25 +75,42 @@ function setServer(path: string, text: string, notes: Notes): string {
       const value = stringValue(entry(envTable, name)?.value);
       if (value !== undefined) present[name] = value;
     }
-    const kept = withoutCopies(present, path, notes, DEFAULT_URL);
+    const kept = withoutCopies(present, path, notes, defaultUrl);
     for (const name of Object.keys(present)) {
       const found = entry(envTable, name)!;
       if (!(name in kept)) envTable.body.splice(found.start, found.end - found.start);
     }
-    setLine(envTable, "CCT_RUNTIME", `CCT_RUNTIME = "codex"`);
-  } else {
-    const present = entry(server, "env");
-    const values = present ? inlineStrings(present.value) : {};
-    if (values) {
-      const next = { ...withoutCopies(values, path, notes, DEFAULT_URL), CCT_RUNTIME: "codex" };
-      if (!present || JSON.stringify(next) !== JSON.stringify(values)) {
-        const pairs = Object.entries(next).map(([k, v]) => `${/^[A-Za-z0-9_-]+$/.test(k) ? k : q(k)} = ${q(v)}`);
-        setLine(server, "env", `env = { ${pairs.join(", ")} }`);
-      }
-    } else {
-      notes.push(`Left env of [mcp_servers.cct] in ${path}: it holds more than strings.`);
-    }
+    setLine(envTable, "CCT_RUNTIME", `CCT_RUNTIME = ${q(runtime)}`);
+    return;
   }
+  if (entries(server).some((e) => e.key.startsWith("env."))) {
+    throw new Fail(`Cannot edit ${path}: env of [mcp_servers.cct] is written as dotted keys. Nothing changed.`);
+  }
+  const present = entry(server, "env");
+  const values = present ? inlineStrings(present.value) : {};
+  if (!values) {
+    notes.push(`Left env of [mcp_servers.cct] in ${path}: it holds more than strings.`);
+    return;
+  }
+  const next = { ...withoutCopies(values, path, notes, defaultUrl), CCT_RUNTIME: runtime };
+  if (present && JSON.stringify(next) === JSON.stringify(values)) return;
+  const pairs = Object.entries(next).map(([k, v]) => `${/^[A-Za-z0-9_-]+$/.test(k) ? k : q(k)} = ${q(v)}`);
+  setLine(server, "env", `env = { ${pairs.join(", ")} }`);
+}
+
+function setServer(path: string, text: string, notes: Notes): string {
+  const named = (toml: Toml) => toml.tables.find((t) => t.name === "mcp_servers.cct");
+  let toml = parseToml(path, text);
+  if (!named(toml)) toml = parseToml(path, appendBlock(text, ["[mcp_servers.cct]"]));
+  else reportForeignToml(named(toml)!, path, notes);
+  const server = named(toml)!;
+  setLine(server, "command", `command = ${q(nodeCommand())}`);
+  setLine(server, "args", `args = [${installArgs("server").map(q).join(", ")}]`);
+  setLine(server, "cwd", `cwd = ${q(PKG_ROOT)}`);
+  for (const [key, value] of [["startup_timeout_sec", 10], ["tool_timeout_sec", 30]] as const) {
+    if (!entry(server, key)) setLine(server, key, `${key} = ${value}`);
+  }
+  setEnv(toml, server, path, "codex", notes, DEFAULT_URL);
   addToArray(server, "env_vars", ENV_VARS);
   return printToml(toml);
 }
@@ -119,10 +118,16 @@ function setServer(path: string, text: string, notes: Notes): string {
 function setFeature(path: string, text: string): string {
   const toml = parseToml(path, text);
   const features = toml.tables.find((t) => t.name === "features");
-  if (!features) return appendBlock(path, text, [`[features] ${MARK}`, `codex_hooks = true ${MARK}`]);
+  if (!features) return appendBlock(text, [`[features] ${MARK}`, `codex_hooks = true ${MARK}`]);
   if (entry(features, "codex_hooks")) return text;
   features.body.unshift(`codex_hooks = true ${MARK}`);
   return printToml(toml);
+}
+
+/** The same warning as for a JSON entry, for a [mcp_servers.cct] that somebody else wrote. */
+export function reportForeignToml(server: Table, path: string, notes: Notes): void {
+  const args = entry(server, "args")?.value ?? "";
+  if (!/server\.(ts|js)["']/.test(args)) reportForeign({ command: stringValue(entry(server, "command")?.value), args }, path, notes);
 }
 
 /** Removes the server, its subtables and the lines that carry our mark. */

@@ -96,7 +96,9 @@ export async function reviveBroker(client = new BrokerClient()): Promise<boolean
   await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 1_300));
   if (existsSync(BROKER_STOPPED_PATH)) return false;
   try {
-    if ((await probeBroker(client)).state === "none") await startBroker(sessionEnvironment(client.port), client);
+    const probe = await probeBroker(client);
+    if (probe.state === "none" && !probe.refused) return false;
+    if (probe.state === "none") await startBroker(sessionEnvironment(client.port), client);
     failures = 0;
     return true;
   } catch (error) {

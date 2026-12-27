@@ -53,12 +53,14 @@ function brokerFile(): { pid?: number; port?: number; host?: string } {
   try { return JSON.parse(readFileSync(BROKER_INFO_PATH, "utf-8")); } catch { return {}; }
 }
 
+const isLoopback = (host: string) => /^(127\.|\[?::1\]?$|localhost$)/.test(host);
+
 function listensBeyondLoopback(port: number, pid: number): boolean {
   const output = lsof(["-a", "-p", String(pid), `-iTCP:${port}`, "-sTCP:LISTEN", "-Fn"]);
   const hosts = output === null
     ? [brokerFile().host ?? "127.0.0.1"]
     : output.split("\n").filter((line) => line.startsWith("n")).map((line) => line.slice(1, line.lastIndexOf(":")));
-  return hosts.some((host) => !/^(127\.|\[?::1\]?$|localhost$)/.test(host));
+  return hosts.some((host) => !isLoopback(host));
 }
 
 interface Running { pid: number; health?: HealthResponse }
@@ -80,7 +82,8 @@ async function findBroker(port: number, client: BrokerClient): Promise<Running |
   const stranger = (pid: number, command: string) =>
     new Fail(`Port ${port} is used by PID ${pid} (${command}), which is not a CCT broker. Nothing stopped.`);
   const found = pids.map((pid) => {
-    const command = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+    // -ww: with COLUMNS in the environment, Linux cuts the line before the path of the broker.
+    const command = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
     if (!/\/(broker\.ts|dist\/broker\.js)(\s|$)/.test(command)) throw stranger(pid, command);
     return { pid, command };
   });
@@ -107,6 +110,8 @@ async function released(port: number, pid: number): Promise<boolean> {
 }
 
 export async function kill(args: readonly string[]): Promise<void> {
+  const unknown = args.find((arg) => arg !== "--force");
+  if (unknown) throw new Fail(`Unknown option: ${unknown}. Usage: cct kill [--force]`);
   const { port } = localAddress();
   const running = await findBroker(port, new BrokerClient());
   if (!running) {
@@ -208,9 +213,10 @@ async function refuse(command: "restart" | "lan-start", url: string, port: numbe
   throw new Fail(REFUSAL_OLD);
 }
 
-const HELP_CLIENTS = (token: string, port: number) => {
+const HELP_CLIENTS = (token: string, port: number, host: string) => {
   const ip = Object.values(networkInterfaces()).flat().find((net) => net?.family === "IPv4" && !net.internal)?.address ?? "<this-ip>";
-  return `Clients: cct config set broker http://${ip}:${port}\n         cct config set token ${token}`;
+  const address = isLoopback(host) ? "https://<name of your proxy>" : `http://${ip}:${port}`;
+  return `Clients: cct config set broker ${address}\n         cct config set token ${token}`;
 };
 
 export async function lanStart(args: readonly string[]): Promise<void> {
@@ -230,7 +236,7 @@ export async function lanStart(args: readonly string[]): Promise<void> {
     config.host = bind || config.host || "0.0.0.0";
     config.lan_token = token;
   });
-  if (!given && !stored.lan_token) console.log(`Generated token: ${token}\n${HELP_CLIENTS(token, port)}`);
+  if (!given && !stored.lan_token) console.log(`Generated token: ${token}\n${HELP_CLIENTS(token, port, readConfig().host!)}`);
   if (running) {
     console.log("Stored. Apply with: cct restart");
     return;
@@ -264,15 +270,22 @@ export async function restart(args: readonly string[]): Promise<void> {
 
   // Warm: the successor waits for lock and port, so that no session finds the port free and starts another broker.
   const successor = spawnBroker(userEnvironment(port, { CCT_WAIT_PORT_MS: String(WAIT_PORT_MS) }));
-  for (const end = Date.now() + WAIT_PORT_MS; !waitingLine(successor.pid!);) {
-    if (ended(successor) || Date.now() > end) {
-      successor.kill("SIGKILL");
-      throw new Fail(`The new broker did not get ready; the old one continues.\n${brokerErrorTail()}`);
-    }
+  for (const end = Date.now() + WAIT_PORT_MS; ;) {
     await sleep(20);
+    const ready = waitingLine(successor.pid!), late = Date.now() > end;
+    if (!late && !ended(successor)) {
+      if (ready) break;
+      continue;
+    }
+    successor.kill("SIGKILL");
+    // It was ready, but the computer slept until its time was over.
+    if (ready && late) return restart(args);
+    throw new Fail(`The new broker did not get ready; the old one continues.\n${brokerErrorTail()}`);
   }
+  // The old broker may have ended by itself meanwhile. Its PID can then belong to another program.
+  const present = holdsPort(port, running.pid);
   const stopped = Date.now();
-  process.kill(running.pid, "SIGTERM");
+  if (present) process.kill(running.pid, "SIGTERM");
   if (!(await released(port, running.pid))) {
     successor.kill("SIGKILL");
     throw new Fail(`Broker (PID ${running.pid}) still holds port ${port}; it continues. The new broker was stopped.`);

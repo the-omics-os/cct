@@ -36,7 +36,8 @@ export function jsonEdit(path: string, mutate: (value: Record<string, any>) => v
       mutate(next);
       if (isDeepStrictEqual(value, next)) return text;
       const indent = text?.trim() ? (text.trim().includes("\n") ? /\n([ \t]+)/.exec(text)?.[1] ?? "" : "") : "  ";
-      return JSON.stringify(next, null, indent) + (!text || text.endsWith("\n") ? "\n" : "");
+      const written = JSON.stringify(next, null, indent) + (!text || text.endsWith("\n") ? "\n" : "");
+      return text?.includes("\r\n") ? written.replaceAll("\n", "\r\n") : written;
     },
   };
 }

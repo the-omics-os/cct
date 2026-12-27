@@ -4,7 +4,8 @@ import { installArgs, nodeCommand } from "../../shared/paths.ts";
 import { expandHome, Fail, isOwnedFile, ownedScript, type Edit } from "../files.ts";
 import { readJson } from "../json-edit.ts";
 import { appendBlock, entries, entry, parseToml, printToml, removeTables, setLine, stringValue, type Table } from "../toml-edit.ts";
-import { jsonAt, reportForeign, rowsOf, setJsonHooks, withoutCopies, type Change, type Context, type Notes } from "./common.ts";
+import { reportForeignToml, setEnv } from "./codex.ts";
+import { jsonAt, rowsOf, setJsonHooks, type Change, type Context, type Notes } from "./common.ts";
 import { claudePaths } from "./claude.ts";
 
 export const grokDir = () => process.env.GROK_HOME ?? join(homedir(), ".grok");
@@ -47,8 +48,8 @@ function tomlEdit(context: Context, notes: Notes): Edit {
   const path = join(grokDir(), "config.toml");
   const claudeJson = claudePaths(false).json;
   const claude = jsonAt(claudeJson).mcpServers?.cct;
-  // Claude is installed first, so in a dry run its entry is not there yet.
-  const fromClaude = claude !== undefined || (context.selected.includes("claude") && !context.project);
+  // Claude is installed first, so only in a dry run is its entry not there yet.
+  const fromClaude = claude !== undefined || (context.dryRun && context.selected.includes("claude") && !context.project);
   return {
     path,
     transform(text) {
@@ -63,15 +64,14 @@ function tomlEdit(context: Context, notes: Notes): Edit {
       const server = toml.tables.find((t) => t.name === "mcp_servers.cct");
       const own = [`command = ${q(nodeCommand())}`, `args = [${installArgs("server").map(q).join(", ")}]`];
       if (server) {
-        const previous = entry(server, "args")?.value ?? "";
-        if (!/server\.(ts|js)["']/.test(previous)) reportForeign({ command: stringValue(entry(server, "command")?.value), args: previous }, path, notes);
+        reportForeignToml(server, path, notes);
         for (const line of own) setLine(server, line.slice(0, line.indexOf(" ")), line);
+        setEnv(toml, server, path, "grok", notes);
         out = printToml(toml);
       } else if (fromClaude) {
         notes.push(`MCP server 'cct' is loaded from ${claudeJson}; nothing added to ${path}`);
       } else {
-        const env = withoutCopies({ CCT_RUNTIME: "grok" }, path, notes);
-        out = appendBlock(path, out, ["[mcp_servers.cct]", ...own, `env = { CCT_RUNTIME = ${q(env.CCT_RUNTIME)} }`]);
+        out = appendBlock(out, ["[mcp_servers.cct]", ...own, 'env = { CCT_RUNTIME = "grok" }']);
       }
       // One status line per user: never replace one that is not ours, never add a second.
       toml = parseToml(path, out);
@@ -86,7 +86,7 @@ function tomlEdit(context: Context, notes: Notes): Edit {
         notes.push(`Left the existing status line in ${path}; to show CCT there, call: bash "${command}" < payload.json`);
         return out;
       }
-      return appendBlock(path, out, ["[ui.status_line]", 'type = "command"', `command = ${q(command)}`, "refresh_interval = 2"]);
+      return appendBlock(out, ["[ui.status_line]", 'type = "command"', `command = ${q(command)}`, "refresh_interval = 2"]);
     },
   };
 }

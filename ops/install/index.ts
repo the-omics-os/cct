@@ -47,10 +47,17 @@ export function install(command: "install" | "uninstall", args: readonly string[
     console.log(`Would point ${HOOK_LINK} at ${PKG_ROOT}`);
   }
   for (const runtime of context.selected) {
-    const change = INSTALLERS[runtime](context);
-    const hooksChanged = carryOut(context, change);
-    if (!dryRun) record(context, runtime, change, hooksChanged);
-    const notes = typeof change.notes === "function" ? change.notes(hooksChanged) : change.notes;
-    if (!dryRun) for (const note of notes) if (note) console.log(note);
+    try {
+      const change = INSTALLERS[runtime](context);
+      const hooksChanged = carryOut(context, change);
+      if (dryRun) continue;
+      record(context, runtime, change, hooksChanged);
+      const notes = typeof change.notes === "function" ? change.notes(hooksChanged) : change.notes;
+      for (const note of notes) if (note) console.log(note);
+    } catch (error) {
+      // One file that cannot be read stops its runtime, not the others.
+      console.error(error instanceof Fail ? error.message : `Error: ${(error as Error).message}`);
+      process.exitCode = 1;
+    }
   }
 }

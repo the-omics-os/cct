@@ -1,13 +1,15 @@
 // config.json: the `cct config` command and the questions other commands ask about it.
 import { lookup } from "node:dns/promises";
+import { mkdirSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
-import { brokerAddress, CONFIG_PATH, readConfig, type Config } from "../shared/constants.ts";
+import { brokerAddress, CCT_DIR, CONFIG_PATH, readConfig, type Config } from "../shared/constants.ts";
 import { atomicEdit, Fail } from "./files.ts";
 import { jsonEdit } from "./json-edit.ts";
 
 export const mask = (token: string) => `${token.slice(0, 4)}...`;
 
 export function editConfig(mutate: (config: Record<string, any>) => void): void {
+  mkdirSync(CCT_DIR, { recursive: true, mode: 0o700 });
   atomicEdit(jsonEdit(CONFIG_PATH, mutate, 0o600));
 }
 
