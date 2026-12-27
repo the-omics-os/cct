@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import extension, { wrapOsAdapterApi } from "../../os-mcp-extension.ts";
 import { decorateCctTool } from "../../shared/os-cct-send-renderer.ts";
-import { results } from "../../shared/message-text.ts";
+import { results as texts } from "../../shared/message-text.ts";
 import type { PeerRef, SendResponse } from "../../shared/types.ts";
 import { osAdapterConfigPath } from "../../shared/os-adapter-config.ts";
 
@@ -182,11 +182,11 @@ try {
   const sent = (recipients: PeerRef[], over: Partial<SendResponse> = {}): SendResponse => ({ message_id: 412, pool: null, urgency: "now", recipients, ...over });
   const billing = { id: "p1", name: "billing" }, offline = peer("v0.2", { state: "offline" });
   for (const [input, answer, extra] of [
-    [{ to: "reviewer" }, results.send("reviewer", sent([peer("reviewer")])), ""],
-    [{ to: "a.b" }, results.send("a.b", sent([peer("a.b")])), ""],
-    [{ to: "@billing" }, results.send("@billing", sent([peer("a"), peer("b")], { pool: billing, urgency: "next" })), "Idle members read it at their next turn."],
-    [{ to: "@billing" }, results.send("@billing", sent([peer("a"), offline], { pool: billing }), 86_400_000), "Idle members are started. Offline: v0.2 (1 d). They get it when they return."],
-    [{ to: "@billing/a" }, results.send("@billing/a", sent([peer("a", { waker: false })], { pool: billing })), "No wake-up is ready for a; it may read this only at its next tool call or prompt."],
+    [{ to: "reviewer" }, texts.send("reviewer", sent([peer("reviewer")])), ""],
+    [{ to: "a.b" }, texts.send("a.b", sent([peer("a.b")])), ""],
+    [{ to: "@billing" }, texts.send("@billing", sent([peer("a"), peer("b")], { pool: billing, urgency: "next" })), "Idle members read it at their next turn."],
+    [{ to: "@billing" }, texts.send("@billing", sent([peer("a"), offline], { pool: billing }), 86_400_000), "Idle members are started. Offline: v0.2/1234abcd (1d). They get it when they return."],
+    [{ to: "@billing/a" }, texts.send("@billing/a", sent([peer("a", { waker: false })], { pool: billing })), "No wake-up is ready for a/1234abcd; it may read this only at its next tool call or prompt."],
     [{ to: "reviewer" }, `Sent #412 to reviewer. The broker is older: reply_to and urgency were ignored.`, "The broker is older: reply_to and urgency were ignored."],
     [{ to: "reviewer" }, `Your CCT ID changed from 1234abcd to 5678abcd.\nSent #412 to reviewer.`, "Your CCT ID changed from 1234abcd to 5678abcd."],
   ] as const) await test(`confirmation of a server since 0.3.0: ${answer}`, () => {
