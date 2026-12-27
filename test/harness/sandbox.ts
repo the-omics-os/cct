@@ -274,6 +274,8 @@ export class Sandbox {
         await until("the broker answers", async () => ended() || await answers(child.pid!), 5_000);
         if (!ended() && [0, child.pid].includes(this.noted())) { this.brokerPid = child.pid!; return; }
       } catch { child.kill("SIGKILL"); }
+      // Exit 4: a broker that a session started holds the lock, and may not have written broker.json yet.
+      if (child.exitCode === 4) await until("the other broker says who it is", () => this.noted(), 5_000).catch(() => {});
       if (this.noted()) continue;
       exit = child.exitCode;
       // A stranger took the port since it was chosen. Agents know the old one, so another port works only before the first of them.
