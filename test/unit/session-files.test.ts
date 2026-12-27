@@ -72,9 +72,11 @@ test("the flag of 0.2.x is renewed every 10 s while something is unread, for som
 
 test("the pidmap has a newline, or an old hook reads nothing", () => {
   const files = new SessionFiles(runtime({ pidmapFile: (chat) => `x_${chat}`, pidmapExtra: (chat) => chat }));
-  files.writePidmap(peer, "one");
+  files.chat = "one";
+  files.writePidmap(peer);
   assert.equal(readFileSync(join(CCT, "pidmaps/x_one"), "utf8"), "aaaa1111|ann|one\n");
-  files.writePidmap(peer, "two");
+  files.chat = "two";
+  files.writePidmap(peer);
   assert.deepEqual(readdirSync(join(CCT, "pidmaps")), ["x_two"]);
   files.forgetPeer(peer.id);
   assert.deepEqual(readdirSync(join(CCT, "pidmaps")), []);

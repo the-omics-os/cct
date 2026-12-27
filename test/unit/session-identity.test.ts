@@ -99,6 +99,24 @@ test("/resume and /branch: another conversation is another identity, never a sec
   assert.equal(self.id, "peer0001");
 });
 
+test("files that are named by the chat: the new one never holds the old identity", async () => {
+  const { broker, self, adapter, identity } = await start(new FakeBroker(), runtime({ fileKey: (chat) => chat || null }));
+  const state = (chat: string) => file(`${chat}.${process.pid}.state`);
+  assert.match(state("one"), /^1\|claude\|peer0001\|/);
+  broker.faults.set("/register", () => new Promise((resolve) => setTimeout(resolve, 100)));
+  go(adapter, "two");
+  self.loop.look();
+  assert.equal(state("two"), "none", "not before the switch");
+  await until("switched", () => state("two") !== "none");
+  assert.match(state("two"), /^1\|claude\|-\|/);
+  assert.equal(state("one"), "none");
+  await identity.follow();
+  assert.match(state("two"), /^1\|claude\|peer0002\|/);
+  adapter.now = null;
+  await identity.follow();
+  assert.equal(state("two"), "none", "without a chat there is no file");
+});
+
 test("a change of conversation while the broker is away reaches nobody under the old identity", async () => {
   const { broker, self, adapter, identity } = await start();
   broker.faults.set("*", FakeBroker.unreachable());

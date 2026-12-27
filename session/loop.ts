@@ -222,7 +222,8 @@ export class Loop {
   private write(): void { this.files.write(this.identity.me, this.state); }
 
   private changed(before: Me | null): void {
-    const { me, chatId } = this.identity;
+    const { me } = this.identity;
+    this.files.chat = this.identity.chatId;
     if (before?.id !== me?.id) {
       this.epoch++;
       this.cursor = undefined;
@@ -235,7 +236,7 @@ export class Loop {
         this.files.forgetFlag(before.id);
       }
     }
-    if (me) this.files.writePidmap(me, chatId);
+    if (me) this.files.writePidmap(me);
     this.write();
   }
 

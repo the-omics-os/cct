@@ -101,4 +101,15 @@ console.log("--- Presence, /clear and the new broker");
   check("  nothing of the old times is left", !existsSync(join(box.dir, "sessions", `${second}.state`)));
 }
 await box.close();
+
+console.log("--- With a token");
+{
+  const lan = await sandbox({ broker: OLD, server: REPO }), env = { CCT_TOKEN: "secret-token" };
+  await lan.startBroker({ env });
+  const a = await lan.agent("a", { env }), b = await lan.agent("b", { env }), c = await lan.agent("c", { env: { CCT_TOKEN: "wrong" }, identify: false });
+  await surface.send(a, b.id, "tok-1-end");
+  same("messages", (await surface.check(b)).tokens.join(), "1");
+  same("a wrong one: the agent hears what is missing", await cct(c, "status"), "unauthorized — set CCT_TOKEN");
+  await lan.close();
+}
 finish();

@@ -49,6 +49,8 @@ function label(entries: readonly UnreadEntry[]): string {
 }
 
 export class SessionFiles {
+  /** The conversation that the session serves now. Not the newest one that the adapter knows: until the switch, state and peer belong to the old one. */
+  chat = "";
   private closed = false;
   private state = { path: "", line: "" };
   private flag = { path: "", text: "", at: 0 };
@@ -63,8 +65,9 @@ export class SessionFiles {
     }
   }
 
+  private get key(): string | null { return this.runtime.fileKey(this.chat); }
   private told(): string | null {
-    const key = this.runtime.fileKey();
+    const { key } = this;
     return key && join(SESSIONS_DIR, `${key}.told`);
   }
   /** Highest message ID that a hook, a waiter or a doorbell has announced. */
@@ -79,13 +82,13 @@ export class SessionFiles {
   }
   /** After a change of identity. A mark that is named by the chat still belongs to that chat. */
   forgetHostTold(): void {
-    if (this.runtime.fileKey() === String(this.runtime.host.pid)) this.forgetTold();
+    if (this.key === String(this.runtime.host.pid)) this.forgetTold();
   }
 
   /** Writes what changed, and wakes the waiters of this session if the state did. `peer`: null before the registration. */
   write(peer: { id: string } | null, state: InboxState): void {
     if (this.closed) return;
-    const key = this.runtime.fileKey(), path = key ? join(SESSIONS_DIR, `${key}.${process.pid}.state`) : "";
+    const { key } = this, path = key ? join(SESSIONS_DIR, `${key}.${process.pid}.state`) : "";
     const line = [
       1, this.runtime.name, peer?.id ?? "-", state.blockId, state.unread.total, state.wakeId, this.runtime.wake(),
       label(state.unread.by_pool), state.pools, this.runtime.guess?.() ? 1 : 0,
@@ -118,9 +121,9 @@ export class SessionFiles {
   }
 
   /** Tells hooks and commands of 0.2.x who this session is. */
-  writePidmap(peer: { id: string; name: string }, chat: string): void {
+  writePidmap(peer: { id: string; name: string }): void {
     if (this.closed) return;
-    const name = this.runtime.pidmapFile(chat), path = name ? join(PIDMAP_DIR, name) : "";
+    const { chat } = this, name = this.runtime.pidmapFile(chat), path = name ? join(PIDMAP_DIR, name) : "";
     if (this.pidmap && this.pidmap !== path) remove(this.pidmap);
     this.pidmap = path;
     if (path) put(path, [peer.id, peer.name, ...this.runtime.pidmapExtra ? [this.runtime.pidmapExtra(chat)] : []].join("|"));

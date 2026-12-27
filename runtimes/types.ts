@@ -70,8 +70,8 @@ export interface Runtime {
   chat(): Chat | null;
   /** Session key for the broker. */
   sessionKey(chat: string): string;
-  /** First part of the names in sessions/. null: hooks could not find such a file, so none is written. */
-  fileKey(): string | null;
+  /** First part of the names in sessions/; `chat` is "" as long as it is not known. null: hooks could not find such a file, so none is written. */
+  fileKey(chat: string): string | null;
   /** The chat is only guessed. */
   guess?(): boolean;
   /** Name in pidmaps/, for hooks and commands of 0.2.x, and a third field for its line. */
