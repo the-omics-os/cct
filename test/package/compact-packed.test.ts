@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +16,9 @@ const dir = await mkdtemp(join(tmpdir(), "cct-compact-packed-"));
 const packageDir = join(dir, "package");
 const brokerUrl = `http://127.0.0.1:${port}`;
 const cctDir = join(dir, "cct");
+// The test registers without a token, as sessions of 0.2.x do; a new database would refuse that.
+mkdirSync(cctDir, { recursive: true, mode: 0o700 });
+writeFileSync(join(cctDir, "config.json"), '{"strict":false}');
 const envBase = { ...process.env, HOME: dir, CCT_DIR: cctDir, CCT_PORT: String(port), CCT_BROKER: brokerUrl, CCT_TOKEN: "" };
 const broker = spawn(process.execPath, ["--import", resolve("node_modules/tsx/dist/loader.mjs"), resolve("broker.ts")], { cwd: dir, env: envBase, stdio: "ignore" });
 let transport: StdioClientTransport | undefined;

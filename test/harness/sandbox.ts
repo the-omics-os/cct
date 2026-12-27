@@ -253,7 +253,9 @@ export class Sandbox {
    */
   async startBroker(o: { repo?: string; env?: Env } = {}): Promise<void> {
     this.brokerRepo = o.repo ?? this.brokerRepo;
-    const path = join(this.root, "broker.log"), answers = async () => (await request(`${this.url}/health`, { method: "GET", ms: 1_000 })).status === 200;
+    const path = join(this.root, "broker.log");
+    // Another test may have taken the port meanwhile, and its broker answers too. Those of 0.2.x do not tell their PID.
+    const answers = async (pid: number) => { const { status, json } = await request(`${this.url}/health`, { method: "GET", ms: 1_000 }); return status === 200 && [undefined, pid].includes(json?.data?.pid); };
     let exit: number | null = null;
     for (let attempt = 1; attempt <= 5; attempt++) {
       // A broker of 0.2.x writes no broker.json; a second one beside it would find the port taken and /health answering.
@@ -268,7 +270,7 @@ export class Sandbox {
       this.record(child.pid!);
       const ended = () => child.exitCode !== null || child.signalCode !== null;
       try {
-        await until("the broker answers", async () => ended() || await answers(), 5_000);
+        await until("the broker answers", async () => ended() || await answers(child.pid!), 5_000);
         if (!ended() && [0, child.pid].includes(this.noted())) { this.brokerPid = child.pid!; return; }
       } catch { child.kill("SIGKILL"); }
       if (this.noted()) continue;

@@ -1,6 +1,6 @@
 // The sandbox itself: what happens to an answer, crashes and resumes, and that nothing is left, also when the test is killed.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
 import { alive, sleep, until } from "../harness/env.ts";
@@ -61,6 +61,7 @@ await box.close();
 check("close() removes the folder", !existsSync(box.root));
 
 const lonely = await sandbox();   // Without a broker the session starts one, in a process group of its own.
+writeFileSync(join(lonely.dir, "config.json"), '{"strict": false}');   // A server of 0.2.x started before its broker and has no token.
 const c = await lonely.agent("c");
 const own = readFileSync(join(lonely.root, "pids"), "utf8").split("\n").find((line) => line.endsWith("broker.ts"))?.split(" ")[0];
 check("a broker that a session started is known", own && alive(Number(own)));

@@ -29,16 +29,17 @@ const listening = (port: number) => new Promise<number>((ok) => {
   probe.listen(port, "127.0.0.1", () => { const at = (probe.address() as net.AddressInfo).port; probe.close(() => ok(at)); });
 });
 
-/** A free port, never the default broker port or one below 18000. CCT_TEST_PORT_RANGE ("18600-18649") limits the choice. */
+let next: number | undefined;
+/** A free port, never the default broker port or one below 18000. CCT_TEST_PORT_RANGE ("18600-18649") limits the choice; from it no port comes twice before all others. */
 export async function freePort(): Promise<number> {
   const range = process.env.CCT_TEST_PORT_RANGE?.split("-").map(Number);
   if (!range) {
     for (;;) { const port = await listening(0); if (port >= 18_000) return port; }
   }
-  const [from, to] = range, size = to - from + 1, first = Math.floor(Math.random() * size);
+  const [from, to] = range, size = to - from + 1, first = next ?? Math.floor(Math.random() * size);
   for (let i = 0; i < size; i++) {
     const port = from + ((first + i) % size);
-    if (port >= 18_000 && await listening(port)) return port;
+    if (port >= 18_000 && await listening(port)) { next = first + i + 1; return port; }
   }
   throw new Error(`no free port in ${process.env.CCT_TEST_PORT_RANGE}`);
 }

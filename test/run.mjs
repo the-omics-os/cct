@@ -39,22 +39,30 @@ const jobsOf = (file) => {
   return (cases ?? [[]]).map((args) => ({ file, args, env: {} }));
 };
 
-function port() {
-  const range = process.env.CCT_TEST_PORT_RANGE?.split("-").map(Number);
+/** The ports of one worker. With a common range a test could take the port of another one while that restarts its broker. */
+function portsOf(worker, workers) {
+  const [from, to] = process.env.CCT_TEST_PORT_RANGE?.split("-").map(Number) ?? [];
+  if (!from) return undefined;
+  const size = Math.floor((to - from + 1) / workers);
+  return [from + worker * size, from + (worker + 1) * size - 1];
+}
+
+function port(range) {
   const wanted = range ? range[0] + Math.floor(Math.random() * (range[1] - range[0] + 1)) : 0;
   return new Promise((ok) => {
-    const probe = createServer().once("error", () => ok(port()));
+    const probe = createServer().once("error", () => ok(port(range)));
     probe.listen(wanted, "127.0.0.1", () => { const chosen = probe.address().port; probe.close(() => ok(chosen)); });
   });
 }
 
 // Nothing of the caller's session reaches a test, and a test that forgets its environment still cannot find a real CCT.
 let count = 0;
-async function environment(group) {
-  const home = join(work, String(++count)), own = String(await port());
+async function environment(group, range) {
+  const home = join(work, String(++count)), own = String(await port(range));
   mkdirSync(join(home, ".cct"), { recursive: true, mode: 0o700 });
   const env = { HOME: home, CCT_DIR: join(home, ".cct"), CCT_PORT: own, CCT_TEST_PORT: own, CCT_OS_TEST_PORT: own };
-  for (const name of ["PATH", "TMPDIR", "LANG", "TERM", "USER", "CCT_TEST_PORT_RANGE", ...OS_HOST]) if (process.env[name]) env[name] = process.env[name];
+  for (const name of ["PATH", "TMPDIR", "LANG", "TERM", "USER", ...OS_HOST]) if (process.env[name]) env[name] = process.env[name];
+  if (range) env.CCT_TEST_PORT_RANGE = range.join("-");
   if (group === "os-host") env.HOME = process.env.HOME;   // Needs the npm cache; these tests make a HOME of their own for os.
   return env;
 }
@@ -102,13 +110,13 @@ function judge(file, { code, output, timedOut, left }) {
   return code ? ["failed", `exit ${code}`] : ["passed", ""];
 }
 
-async function runJob(group, { file, args, env }) {
+async function runJob(group, { file, args, env }, range) {
   const [, limit] = GROUPS[group] ?? [1, 180];
   const argv = file === "typecheck" ? [process.execPath, join(REPO, "node_modules/typescript/bin/tsc"), "--noEmit"] : [...PROGRAMS[extname(file)], file, ...args];
   let result, again = false;
   do {   // Only a file that ran out of time because the computer slept gets a second try.
     again = !!result;
-    result = await run({ argv, env: { ...await environment(group), ...env }, limit });
+    result = await run({ argv, env: { ...await environment(group, range), ...env }, limit });
   } while (result.timedOut && result.slept && !again);
   const [verdict, reason] = judge(file, result);
   totals[verdict]++;
@@ -118,8 +126,8 @@ async function runJob(group, { file, args, env }) {
 }
 
 async function runGroup(group, jobs) {
-  const queue = [...jobs];
-  await Promise.all(Array.from({ length: GROUPS[group]?.[0] ?? 1 }, async () => { while (queue.length) await runJob(group, queue.shift()); }));
+  const queue = [...jobs], workers = GROUPS[group]?.[0] ?? 1;
+  await Promise.all(Array.from({ length: workers }, async (_, worker) => { while (queue.length) await runJob(group, queue.shift(), portsOf(worker, workers)); }));
 }
 
 async function main(names) {

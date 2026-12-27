@@ -6,6 +6,7 @@
 // Run: node test/run.mjs test/e2e/os-footer-broker.test.ts
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { freePort } from "../harness/env.ts";
@@ -147,7 +148,8 @@ async function scenario(runtime: Runtime): Promise<void> {
   } finally {
     await client?.close().catch(() => {});
     await transport?.close().catch(() => {});
-    daemon.kill();
+    // Until it has ended, the broker writes into the folder.
+    if (daemon.exitCode === null) { const ended = once(daemon, "exit"); daemon.kill(); await ended; }
     rmSync(home, { recursive: true, force: true });
   }
 }
