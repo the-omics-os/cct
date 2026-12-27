@@ -137,11 +137,15 @@ function removeServer(path: string, text: string): string {
 export function codex(context: Context): Change {
   const path = codexConfig();
   const found: Notes = [];
+  let differ = false;
   const config: Edit = {
     path,
     transform(text) {
       if (!context.install) return text === null ? null : setHooks(path, removeServer(path, text), context);
-      return setHooks(path, setFeature(path, setServer(path, text ?? "", found)), context);
+      const base = setFeature(path, setServer(path, text ?? "", found));
+      const next = setHooks(path, base, context);
+      differ = next !== base;
+      return next;
     },
   };
   const notes = (hooksChanged: boolean): Notes => context.install
@@ -152,5 +156,5 @@ export function codex(context: Context): Change {
       "CCT installed for Codex CLI. Restart Codex sessions to activate.",
     ]
     : ["CCT uninstalled from Codex CLI. Restart Codex sessions to deactivate."];
-  return { edits: [config], notes, hooks: config };
+  return { edits: [config], notes, hooks: config, hooksDiffer: () => differ };
 }

@@ -28,9 +28,13 @@ function hooksEdit(context: Context, notes: Notes): Edit {
         return text;
       }
       const value = readJson(path, text), before = JSON.stringify(value);
-      // Releases before the hook table wrote commands that ownership may not recognise in a moved folder.
-      for (const list of Object.values<any>(value.hooks ?? {})) {
-        for (const item of list) item.hooks = item.hooks.filter((hook: any) => !/hook-grok\.sh"?$/.test(hook.command ?? "") || ownedScript(hook.command));
+      // This file is ours: a hook-grok.sh in a folder that ownership no longer recognises goes too.
+      for (const [event, list] of Object.entries<any>(value.hooks ?? {})) {
+        value.hooks[event] = list.flatMap((item: any) => {
+          const hooks = item.hooks.filter((hook: any) => ownedScript(hook.command) || !/hook-grok\.sh"?$/.test(hook.command ?? ""));
+          return hooks.length === item.hooks.length ? [item] : hooks.length ? [{ ...item, hooks }] : [];
+        });
+        if (!value.hooks[event].length) delete value.hooks[event];
       }
       setJsonHooks(value, context.install ? rowsOf("grok") : [], context.dir);
       if (!context.install && !Object.keys(value).length) return null;

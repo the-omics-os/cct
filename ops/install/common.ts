@@ -29,6 +29,8 @@ export interface Change {
   notes: Notes | ((hooksChanged: boolean) => Notes);
   /** The edit that holds the hook definitions, to see whether they changed. */
   hooks?: Edit;
+  /** For a file that holds more than hooks: did planning change them? */
+  hooksDiffer?: () => boolean;
   /** Claude: the settings file that gets or loses the wake hook. */
   settings?: string;
 }
@@ -201,7 +203,7 @@ export function carryOut(context: Context, change: Change): boolean {
     }
     const written = apply(item);
     if (written) console.log(`${item.after === null ? "Removed" : "Updated"} ${item.path}`);
-    if (written && item.edit === change.hooks) hooksChanged = true;
+    if (written && item.edit === change.hooks) hooksChanged = change.hooksDiffer?.() ?? true;
   }
   return hooksChanged;
 }
