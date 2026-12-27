@@ -93,6 +93,13 @@ console.log("--- Offline recipients");
   await session("api");
   check("back again it is there once and without a mark", (await list()).filter(({ name }) => name === "api").length === 1 && !(await list()).find(({ name }) => name === "api").summary.includes("OFFLINE"));
 
+  const namesake = await session("namesake", { name: "dev" });
+  await post("/pool/join", { ...namesake.auth, pool_name: "team" });
+  await namesake.unregister();
+  check("somebody offline with the name of somebody online is not in it", !(await list()).some(({ id }) => id === namesake.id));
+  await post("/pool/join", { ...namesake.auth, pool_name: "team" });
+  await post("/pool/leave", { ...namesake.auth, pool_name: "team" });
+
   const many: Session[] = [];
   for (let i = 0; i < 40; i++) {
     const member = await session(`m${i}`);

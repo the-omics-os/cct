@@ -37,7 +37,8 @@ console.log("--- Create");
 
 console.log("--- Join and leave");
 {
-  const first = await join(ops, "billing");
+  const quiet = ops.wait({ cursor: (await ops.wait()).cursor, timeout_ms: 5_000 }), first = await join(ops, "billing");
+  check("a join answers the open wait of the same session", (await quiet).changed === true && (await quiet).pools === 2, JSON.stringify(await quiet));
   check("join by name", first.data.already === false && first.data.name === "billing" && first.data.purpose === "Ship it" && active(first.data.pool_id).length === 3 && role(first.data.pool_id, ops) === "member");
   check("twice is a success", (await join(ops, first.data.pool_id)).data.already === true);
   check("nobody gets a message about it", (await inbox(lead)).length + (await inbox(dev)).length + (await inbox(ops)).length === 0);

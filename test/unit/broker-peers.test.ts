@@ -52,6 +52,8 @@ console.log("--- was_old");
   check("the first new client after an old one is", next.id === old.id && next.registered.was_old === true);
   await next.unregister();
   check("the second is not, although the first said goodbye", (await broker.session("U1")).registered.was_old === undefined);
+  await broker.session("U1", {}, OLD);
+  check("after another old one it is told again", (await broker.session("U1")).registered.was_old === true);
 }
 
 console.log("--- Several keys");
@@ -105,6 +107,13 @@ console.log("--- Coming and going");
   run("UPDATE pools SET status = 'archived' WHERE id = 'p1'");
   check("a heartbeat of a known peer always succeeds", (await a.heartbeat()).data.acknowledged === true && isOnline(a.id));
   check("and gives back the membership and the pool that ended with the peer", inPool("p1", a.id) && get<{ status: string }>("SELECT status FROM pools WHERE id = 'p1'")!.status === "active");
+
+  await a.unregister();
+  run("UPDATE pool_members SET status = 'left', left_at = ? WHERE peer_id = ?", peer(a.id).died_at, a.id);
+  const next = await broker.session("P1");
+  check("so does a registration", inPool("p1", a.id) && peer(a.id).status === "active" && peer(a.id).died_at === null);
+  await next.unregister();
+  await a.heartbeat();
 
   tx(() => endMembership(a.id, "p1"));
   broker.clock.advance(10);
