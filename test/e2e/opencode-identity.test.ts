@@ -17,7 +17,7 @@
 // Usage: node test/run.mjs test/e2e/opencode-identity.test.ts   (parent; spawns children)
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -187,6 +187,8 @@ async function main(): Promise<void> {
   CCT_DIR = mkdtempSync(path.join(tmpdir(), "cct-opencode-test."));
   console.log(`\n=== Broker on :${port} (CCT_DIR=${CCT_DIR}) ===`);
 
+  // These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
+  writeFileSync(path.join(CCT_DIR, "config.json"), '{"strict": false}');
   process.env.CCT_BROKER = brokerUrl;
   process.env.CCT_TOKEN = "";
 
@@ -247,7 +249,8 @@ async function main(): Promise<void> {
   const findPeer = async (cwd: string) => {
     const res = await listPeers(brokerUrl);
     if (!res.ok || !res.data) return null;
-    return res.data.find((p) => p.cwd === cwd && p.status === "active") ?? null;
+    // An offline member of a pool stays in the list, with a note at the start of its summary.
+    return res.data.find((p) => p.cwd === cwd && !p.summary.startsWith("[OFFLINE since ")) ?? null;
   };
 
   const mkd = (name: string) => mkdtempSync(path.join(tmpdir(), `cct-oc-${name}.`));

@@ -53,6 +53,8 @@ const proxyAddress = proxy.address();
 assert.ok(proxyAddress && typeof proxyAddress !== "string");
 const firstBroker = `http://127.0.0.1:${proxyAddress.port}`;
 const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME, CCT_DIR: dir, CCT_PORT: String(port), CCT_BROKER: broker, CCT_HOST: "127.0.0.1", PI_OFFLINE: "1", AWS_EC2_METADATA_DISABLED: "true", CCT_RUNTIME: "os", CCT_TOOL_SURFACE: "compact" };
+// These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
+writeFileSync(resolve(dir, "config.json"), '{"strict": false}');
 const daemon = spawn(process.execPath, ["--import", "tsx", resolve("broker.ts")], { env, stdio: "ignore" });
 const delay = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const wait = async <T>(read: () => T | undefined | Promise<T | undefined>, label: string, attempts = 100): Promise<T> => {
@@ -204,7 +206,8 @@ try {
   writeFileSync(configPath, JSON.stringify({ broker: `http://localhost:${port}` }));
   await open(null);
   await wait(() => metadata().localBroker === true && metadata().producer === owner() ? true : undefined, "config localhost is local");
-  writeFileSync(configPath, JSON.stringify({ broker: `http://localhost.:${port}` }));
+  // Through the proxy, because an open broker refuses a request with this name as its host.
+  writeFileSync(configPath, JSON.stringify({ broker: `http://localhost.:${proxyAddress.port}` }));
   await open(null);
   await wait(() => metadata().localBroker === false && metadata().producer === owner() ? true : undefined, "config nonexact hostname is remote even when DNS resolves locally");
   console.log("PASS sibling failure/cache, resolved local/remote metadata, stalled/legacy/reused owner, dead owner auto-takeover and three-survivor convergence");

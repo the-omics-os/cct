@@ -53,6 +53,8 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$CCT_DIR" "$PROJECT" "$CODEX_HOME/sessions/2026/09/13" "$WORK/bin"
+# The list of peers is asked without a token, as 0.2.x does. A broker on a new folder would refuse that.
+printf '{"strict": false}' > "$CCT_DIR/config.json"
 
 # Rollout transcript for the resumed session, padded past 16KB like the real one.
 PAD=$(printf 'e%.0s' $(seq 1 20000))

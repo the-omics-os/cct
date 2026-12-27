@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync, existsSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createServer as createHttpServer } from "node:http";
 import { freePort } from "../harness/env.ts";
 import { tmpdir } from "node:os";
@@ -84,6 +85,8 @@ const pa = proxy.address();
 assert.ok(pa && typeof pa !== "string");
 const proxyUrl = `http://127.0.0.1:${pa.port}`;
 const env = { PATH: process.env.PATH ?? "", HOME: home, CCT_DIR: dir, CCT_PORT: String(port), CCT_BROKER: broker, CCT_HOST: "127.0.0.1", CCT_RUNTIME: "os", CCT_OS_INBOX_BODY: "1", CCT_TOOL_SURFACE: "compact", PI_OFFLINE: "1", AWS_EC2_METADATA_DISABLED: "true" };
+// These callers send no token, as 0.2.x does. A broker on a new folder would refuse them.
+writeFileSync(resolve(dir, "config.json"), '{"strict": false}');
 const daemon = spawn(process.execPath, ["--import", "tsx", resolve("broker.ts")], { env, stdio: "ignore" });
 const delay = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 async function wait<T>(read: () => T | undefined | Promise<T | undefined>, label: string): Promise<T> {
@@ -123,7 +126,10 @@ try {
   const receiptPath = resolve(dir, "flags", `${first.id}.os-receipt`);
   const snapshot = () => JSON.parse(readFileSync(feed, "utf8"));
   const ids = () => snapshot().messages.map((m: PollMessage) => m.message_id);
-  const unread = async () => (await post("/message/poll", { peer_id: first.id })).map((m: PollMessage) => m.message_id) as number[];
+  const unread = async () => {
+    const db = new DatabaseSync(resolve(dir, "cct.db"), { readOnly: true });
+    try { return db.prepare("SELECT message_id FROM message_recipients WHERE peer_id = ? AND read_at IS NULL ORDER BY message_id").all(first.id).map((row) => row.message_id as number); } finally { db.close(); }
+  };
   const send = async (body: string) => (await post("/message/send", { peer_id: sender.id, peer_secret: sender.secret, to_peer_id: first.id, body })).message_id as number;
   const receipt = (consumed: number[], override = {}) => ({ version: 1, peerId: first.id, sessionId: session, producer: owner(), consumed, ...override });
   const put = (value: unknown) => {

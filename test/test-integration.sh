@@ -81,6 +81,18 @@ for p in d.get('data') or []:
 " 2>/dev/null || echo ""
 }
 
+# The unread messages of a peer. /message/poll gave those of any peer to anybody and is gone.
+inbox() {
+  post "/message/peek" "{\"peer_id\":\"$1\",\"peer_secret\":\"$2\"}"
+}
+
+# Marks them read, as an agent does with its next check.
+drain() {
+  local ids
+  ids=$(inbox "$1" "$2" | python3 -c "import sys,json; print(json.dumps([m['message_id'] for m in json.load(sys.stdin)['data']['messages']]))")
+  post "/message/read" "{\"peer_id\":\"$1\",\"peer_secret\":\"$2\",\"message_ids\":$ids}"
+}
+
 cleanup() {
   echo ""
   echo "=== Cleanup ==="
@@ -123,20 +135,14 @@ for test in e2e/os-inbox-pump.test.ts e2e/os-notification-server.test.ts; do
   fi
 done
 
-# Presence notices: own in-process broker on a private HOME/port. Runs alone
-# via `node test/run.mjs test/unit/broker-presence-notices.test.ts`; a failure here does not stop later sections.
-if node --import "$(dirname "$BROKER_TS")/node_modules/tsx/dist/loader.mjs" "$(dirname "$BROKER_TS")/test/unit/broker-presence-notices.test.ts"; then
-  pass "unit/broker-presence-notices.test.ts"
-else
-  fail "unit/broker-presence-notices.test.ts"
-fi
-
 # --- Start broker ---
 
 echo ""
 echo "=== Starting broker ==="
 
 mkdir -p "$CCT_DIR"
+# These requests carry no token, as those of 0.2.x. A broker on a new folder would refuse them.
+printf '{"strict": false}' > "$CCT_DIR/config.json"
 
 CCT_TOKEN="" CCT_PORT="$BROKER_PORT" CCT_DIR="$CCT_DIR" node --import "$(dirname "$BROKER_TS")/node_modules/tsx/dist/loader.mjs" "$BROKER_TS" &
 BROKER_PID=$!
@@ -288,11 +294,12 @@ check_contains "Codex peer remains active after a sibling connection left" "\"ok
 
 # A process with no connection row cannot retire a peer others are using.
 CODEX_STALE_UNREG=$(post "/unregister" "{\"peer_id\":\"$CODEX_ID_1\",\"peer_secret\":\"$CODEX_SECRET_1\",\"pid\":$PID_CODEX_1,\"pid_start\":\"$PIDSTART_CODEX_1\"}")
-check_contains "Untracked process cannot unregister a peer with live connections" "stale_registration" "$CODEX_STALE_UNREG"
+check "Untracked process cannot unregister a peer with live connections" "False" "$(json_field "$CODEX_STALE_UNREG" "['data']['unregistered']")"
 
 # Its own heartbeat re-adds the dropped connection (broker restart / DB loss).
 CODEX_READD=$(post "/heartbeat" "{\"peer_id\":\"$CODEX_ID_1\",\"peer_secret\":\"$CODEX_SECRET_1\",\"pid\":$PID_CODEX_1,\"pid_start\":\"$PIDSTART_CODEX_1\"}")
-check_contains "Dropped connection is re-added by its own heartbeat" "\"readded\":true" "$CODEX_READD"
+check_contains "Dropped connection is re-added by its own heartbeat" "\"acknowledged\":true" "$CODEX_READD"
+check "It counts as a connection again" "2" "$(peer_field "$(post "/list-peers" "{}")" "$CODEX_ID_1" "connections")"
 
 # Last connection out retires the peer.
 post "/unregister" "{\"peer_id\":\"$CODEX_ID_1\",\"peer_secret\":\"$CODEX_SECRET_1\",\"pid\":$PID_CODEX_1,\"pid_start\":\"$PIDSTART_CODEX_1\"}" > /dev/null
@@ -464,7 +471,7 @@ check_contains "Revived Claude peer's solo pool un-archived" "claude-solo-pool" 
 # Bidirectional delivery works after recovery:
 #   B → pool, claude receives it
 post "/message/send" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"pool_name\":\"claude-wifi-pool\",\"body\":\"welcome back\"}" > /dev/null
-CL_POLL=$(post "/message/poll" "{\"peer_id\":\"$CL_ID_1\"}")
+CL_POLL=$(inbox "$CL_ID_1" "$CL_SECRET_1")
 check_contains "Recovered Claude peer receives pool messages" "welcome back" "$CL_POLL"
 #   claude → pool, send accepted (not "not a member")
 CL_SEND=$(post "/message/send" "{\"peer_id\":\"$CL_ID_1\",\"peer_secret\":\"$CL_SECRET_1\",\"pool_name\":\"claude-wifi-pool\",\"body\":\"im back\"}")
@@ -486,7 +493,7 @@ fi
 # Peer B leaves the shared pool first (it lingers as an active member otherwise).
 post "/pool/leave" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"pool_name\":\"claude-wifi-pool\"}" > /dev/null 2>&1 || true
 # Drain B's inbox of claude-pool traffic so later unread-count assertions are clean.
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null 2>&1 || true
+drain "$PEER_B_ID" "$PEER_B_SECRET" > /dev/null
 python3 << PYEOF
 import sqlite3, os
 db = sqlite3.connect(os.environ['CCT_DIR'] + '/cct.db')
@@ -531,28 +538,16 @@ check "Pool message sent" "True" "$MSG_OK"
 check "Message has 1 recipient (B, not sender A)" "1" "$RCPT_COUNT"
 
 # Poll messages for B
-POLL_B=$(post "/message/poll" "{\"peer_id\":\"$PEER_B_ID\"}")
+POLL_B=$(inbox "$PEER_B_ID" "$PEER_B_SECRET")
 check_contains "B receives pool message" "Hello from Alpha" "$POLL_B"
 
 # Check unread count for B
 UNREAD_B=$(post "/message/unread-count" "{\"peer_id\":\"$PEER_B_ID\"}")
 UNREAD_TOTAL=$(json_field "$UNREAD_B" "['data']['total']")
-# unread-count includes both the chat message and the invite system message
-# So total >= 1 is good
-if [ "$UNREAD_TOTAL" -ge 1 ] 2>/dev/null; then
-  pass "B has unread messages (total=$UNREAD_TOTAL)"
-else
-  fail "B should have unread messages (got total=$UNREAD_TOTAL)"
-fi
+# The invite is a notice, which stops no tool call. Both are counted here because the peek above returned both.
+check "B has unread messages" "2" "$UNREAD_TOTAL"
 
-# Mark messages as read — need to get the message IDs from poll
-B_MSG_IDS=$(echo "$POLL_B" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-ids = [m['message_id'] for m in d.get('data', [])]
-print(json.dumps(ids))
-")
-READ_RES=$(post "/message/read" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"message_ids\":$B_MSG_IDS}")
+READ_RES=$(drain "$PEER_B_ID" "$PEER_B_SECRET")
 READ_OK=$(json_field "$READ_RES" "['ok']")
 check "Messages marked as read" "True" "$READ_OK"
 
@@ -570,7 +565,7 @@ DM_RES=$(post "/message/send" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PE
 DM_OK=$(json_field "$DM_RES" "['ok']")
 check "DM sent from B to A" "True" "$DM_OK"
 
-POLL_A=$(post "/message/poll" "{\"peer_id\":\"$PEER_A_ID\"}")
+POLL_A=$(inbox "$PEER_A_ID" "$PEER_A_SECRET")
 check_contains "A receives DM" "DM from Beta" "$POLL_A"
 
 # --- Pool archival ---
@@ -594,20 +589,24 @@ check "Pool is archived after all members leave" "archived" "$POOL_STAT"
 POOL_LIST=$(post "/pool/list" "{}")
 check_not_contains "Archived pool not in active list" "test-pool" "$POOL_LIST"
 
-# --- Pool rejoin (reactivation) ---
+# --- A name that is used again ---
 
 echo ""
-echo "=== Pool rejoin ==="
+echo "=== Pool name reuse ==="
 
+# Joining used to reopen an ended pool. That was needed only because the end of a session ended its membership.
 JOIN_RES=$(post "/pool/join" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"pool_name\":\"test-pool\"}")
-JOIN_OK=$(json_field "$JOIN_RES" "['ok']")
-check "Peer A rejoined archived pool" "True" "$JOIN_OK"
+check_contains "An ended pool cannot be joined" "Create a pool with this name" "$JOIN_RES"
 
-POOL_STATUS3=$(post "/pool/status" "{\"pool_name\":\"test-pool\"}")
-POOL_STAT3=$(json_field "$POOL_STATUS3" "['data']['status']")
-check "Pool reactivated after rejoin" "active" "$POOL_STAT3"
+POOL_RES2=$(post "/pool/create" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"name\":\"test-pool\"}")
+check "Its name can be used for a new pool" "True" "$(json_field "$POOL_RES2" "['ok']")"
+if [ "$(json_field "$POOL_RES2" "['data']['pool_id']")" != "$POOL_ID" ]; then
+  pass "The new pool has another ID"
+else
+  fail "The new pool has the ID of the ended one"
+fi
 
-# --- Peer death notification ---
+# --- Offline without a goodbye ---
 
 echo ""
 echo "=== Peer crash simulation ==="
@@ -616,21 +615,11 @@ echo "=== Peer crash simulation ==="
 INVITE_B2=$(post "/pool/invite" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"target_peer_id\":\"$PEER_B_ID\",\"pool_name\":\"test-pool\"}")
 check "B re-invited to pool" "True" "$(json_field "$INVITE_B2" "['ok']")"
 
-# First mark B's messages as read so we can cleanly detect new system messages
-POLL_B_PRE=$(post "/message/poll" "{\"peer_id\":\"$PEER_B_ID\"}")
-B_PRE_IDS=$(echo "$POLL_B_PRE" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-ids = [m['message_id'] for m in d.get('data', [])]
-print(json.dumps(ids))
-" 2>/dev/null || echo "[]")
-if [ "$B_PRE_IDS" != "[]" ]; then
-  post "/message/read" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"message_ids\":$B_PRE_IDS}" > /dev/null
-fi
+# Start from an empty inbox, so that a notice about peer A would be seen.
+drain "$PEER_B_ID" "$PEER_B_SECRET" > /dev/null
 
-# Connection-set liveness: a peer survives while ANY of its MCP servers lives,
-# and dies when the last one is gone. Set up two peers before the (shared) stale
-# cleanup wait below so this costs no extra test time.
+# A peer is online while ANY of its MCP servers sends heartbeats, and offline 45 s after the last one.
+# The broker looks at no process, so only the silence of the killed ones counts.
 sleep 300 &
 SLEEP_PIDS+=($!)
 PID_SURV_LIVE=$!
@@ -660,38 +649,22 @@ wait "$PID_SURV_DEAD" 2>/dev/null || true
 kill "$PID_GONE" 2>/dev/null || true
 wait "$PID_GONE" 2>/dev/null || true
 
-# Trigger stale peer cleanup (broker checks every 30s, we wait a bit or poke it)
-sleep 1
-# Send a heartbeat from B to keep it alive, then wait for cleanup cycle
-post "/heartbeat" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-
-# The stale check runs every 30s; wait for it
-echo "  Waiting for stale peer cleanup (up to 35s)..."
-for i in $(seq 1 35); do
+echo "  Waiting until silent connections expire (47s)..."
+for i in $(seq 1 47); do
   sleep 1
-  # Keep the survivor's live connection heartbeating, as a real MCP server would.
+  # As real MCP servers would.
   post "/heartbeat" "{\"peer_id\":\"$SURV_ID\",\"peer_secret\":\"$SURV_SECRET\",\"pid\":$PID_SURV_LIVE,\"pid_start\":\"$PIDSTART_CONN\"}" > /dev/null
-  PEER_A_STATUS=$(post "/list-peers" "{}" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-# Peer A won't be in active list if dead
-print('dead')
-" 2>/dev/null)
-  # Check if A has been cleaned up by looking for system messages to B
-  CHECK_MSGS=$(post "/message/poll" "{\"peer_id\":\"$PEER_B_ID\"}")
-  if echo "$CHECK_MSGS" | grep -q "disconnected"; then
-    break
-  fi
+  post "/heartbeat" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"pid\":$PID_B,\"pid_start\":\"$PIDSTART_B\"}" > /dev/null
 done
 
-DEATH_MSGS=$(post "/message/poll" "{\"peer_id\":\"$PEER_B_ID\"}")
-check_contains "B received death notification" "disconnected" "$DEATH_MSGS"
+# Members used to be told "disconnected", which stopped a tool call of each of them.
+check_not_contains "Nobody gets a message about a silent peer" "disconnected" "$(inbox "$PEER_B_ID" "$PEER_B_SECRET")"
 
 PEERS_AFTER_CLEANUP=$(post "/list-peers" "{}")
-check_contains "Peer with one live MCP connection survives cleanup" "codex-surv" "$PEERS_AFTER_CLEANUP"
-check "Dead connection row is reaped, live one kept" "1" "$(peer_field "$PEERS_AFTER_CLEANUP" "$SURV_ID" "connections")"
-check_not_contains "Peer whose last MCP connection died is retired" "codex-gone" "$PEERS_AFTER_CLEANUP"
-check "Retired peer is gone from list-peers" "" "$(peer_field "$PEERS_AFTER_CLEANUP" "$GONE_ID" "connections")"
+check_contains "Peer with one live MCP connection stays online" "codex-surv" "$PEERS_AFTER_CLEANUP"
+check "Silent connection has expired, live one counts" "1" "$(peer_field "$PEERS_AFTER_CLEANUP" "$SURV_ID" "connections")"
+check_not_contains "Peer whose last MCP connection is silent is offline" "codex-gone" "$PEERS_AFTER_CLEANUP"
+check "Offline peer without a pool is not in list-peers" "" "$(peer_field "$PEERS_AFTER_CLEANUP" "$GONE_ID" "connections")"
 
 # --- Security tests ---
 
@@ -728,10 +701,10 @@ check_contains "pool/create without secret rejected" "peer_secret" "$NO_SEC_POOL
 NO_SEC_MSG=$(post "/message/send" "{\"peer_id\":\"$PEER_B_ID\",\"pool_name\":\"test-pool\",\"body\":\"evil\"}")
 check_contains "message/send without secret rejected" "peer_secret" "$NO_SEC_MSG"
 
-# --- Release consensus (2-peer) ---
+# --- Release votes: removed ---
 
 echo ""
-echo "=== Release consensus (2-peer, unanimous) ==="
+echo "=== Release votes (removed) ==="
 
 # Re-register peer A (it was killed earlier)
 sleep 300 &
@@ -744,206 +717,43 @@ PEER_A2_ID=$(json_field "$REG_A2" "['data']['id']")
 PEER_A2_SECRET=$(json_field "$REG_A2" "['data']['secret']")
 check "Peer A2 registered" "peer-alpha2" "$(json_field "$REG_A2" "['data']['name']")"
 
-# Create a fresh pool for release tests
 RPOOL=$(post "/pool/create" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"name\":\"release-pool\",\"purpose\":\"release test\"}")
 check "Release pool created" "True" "$(json_field "$RPOOL" "['ok']")"
 
-# Invite B
-RINV=$(post "/pool/invite" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"target_peer_id\":\"$PEER_B_ID\",\"pool_name\":\"release-pool\"}")
-check "B invited to release pool" "True" "$(json_field "$RINV" "['ok']")"
-
-# Clear B's messages
-RPOLL=$(post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}")
-
-# A proposes releasing B
+# An old session prints these answers, so they have to say what to do instead.
+VOTES_GONE="Release votes were removed in CCT 0.3.0. Send the peer a message that its work is done; it can leave the pool itself."
 PROPOSE=$(post "/pool/propose-release" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\",\"target_peer_id\":\"$PEER_B_ID\",\"reason\":\"task complete\"}")
-PROPOSE_OK=$(json_field "$PROPOSE" "['ok']")
-RELEASE_ID=$(json_field "$PROPOSE" "['data']['release_id']")
-QUORUM_RULE=$(json_field "$PROPOSE" "['data']['quorum_rule']")
-check "Release proposal created" "True" "$PROPOSE_OK"
-check "2-peer quorum is unanimous" "unanimous" "$QUORUM_RULE"
-
-# Check release status
+check "A proposal is refused with the way out" "$VOTES_GONE" "$(json_field "$PROPOSE" "['error']")"
+VOTE_B=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"release_id\":\"x\",\"vote\":\"yes\"}")
+check "So is a vote" "$VOTES_GONE" "$(json_field "$VOTE_B" "['error']")"
 RSTATUS=$(post "/pool/release-status" "{\"pool_name\":\"release-pool\"}")
-check_contains "Release status shows open proposal" "open" "$RSTATUS"
+check "No proposal is ever open" "[]" "$(json_field "$RSTATUS" "['data']['proposals']")"
 
-# A's vote was auto-cast; need B's vote for unanimous
-VOTE_B=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"release_id\":\"$RELEASE_ID\",\"vote\":\"yes\"}")
-VOTE_OK=$(json_field "$VOTE_B" "['ok']")
-VOTE_STATUS=$(json_field "$VOTE_B" "['data']['status']")
-check "B voted on release" "True" "$VOTE_OK"
-check "Release approved with unanimous votes" "approved" "$VOTE_STATUS"
-
-# B should have release-approved message
-BMSG=$(post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}")
-check_contains "B received release approved message" "Release approved" "$(json_field "$BMSG" "['data']")"
-
-# --- Release consensus edge cases ---
+# --- Throttle: removed ---
 
 echo ""
-echo "=== Release consensus edge cases ==="
+echo "=== Pool throttle (removed) ==="
 
-# Vote on resolved proposal should fail (covers both double-vote and closed proposal)
-DOUBLE_VOTE=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"release_id\":\"$RELEASE_ID\",\"vote\":\"yes\"}")
-check_contains "Vote on resolved proposal rejected" "already approved" "$DOUBLE_VOTE"
+THROTTLE_GONE="The idle throttle was removed in CCT 0.3.0. Nothing to do: keep your polling as it is."
+IDLE_RES=$(post "/pool/set-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\",\"minutes\":10,\"reason\":\"running tests\"}")
+check "set-idle is refused, and says that nothing is to do" "$THROTTLE_GONE" "$(json_field "$IDLE_RES" "['error']")"
+CLEAR_RES=$(post "/pool/clear-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\"}")
+check "So is clear-idle" "$THROTTLE_GONE" "$(json_field "$CLEAR_RES" "['error']")"
+check "An inbox never names a throttle" "[]" "$(json_field "$(inbox "$PEER_A2_ID" "$PEER_A2_SECRET")" "['data']['pool_throttles']")"
 
-# Duplicate proposal on same peer should fail (need to re-add B and try)
-# Re-invite B first (they haven't left yet in the broker, but the release was approved)
-PROPOSE_DUP=$(post "/pool/propose-release" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\",\"target_peer_id\":\"$PEER_B_ID\",\"reason\":\"again\"}")
-# Should succeed since previous proposal was resolved (approved), not open
-PROPOSE_DUP_OK=$(json_field "$PROPOSE_DUP" "['ok']")
-check "New proposal after resolved one succeeds" "True" "$PROPOSE_DUP_OK"
-
-# --- Release consensus (3-peer, majority) ---
-
-echo ""
-echo "=== Release consensus (3-peer, majority) ==="
-
-sleep 300 &
-SLEEP_PIDS+=($!)
-PID_C=$!
-PIDSTART_C=$(date +%s)
-
-REG_C=$(post "/register" "{\"pid\":$PID_C,\"pid_start\":\"$PIDSTART_C\",\"cwd\":\"/tmp/test-c\",\"name\":\"peer-gamma\"}")
-PEER_C_ID=$(json_field "$REG_C" "['data']['id']")
-PEER_C_SECRET=$(json_field "$REG_C" "['data']['secret']")
-check "Peer C registered" "peer-gamma" "$(json_field "$REG_C" "['data']['name']")"
-
-# Create 3-peer pool
-MPOOL=$(post "/pool/create" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"name\":\"majority-pool\",\"purpose\":\"majority test\"}")
-check "Majority pool created" "True" "$(json_field "$MPOOL" "['ok']")"
-
-post "/pool/invite" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"target_peer_id\":\"$PEER_B_ID\",\"pool_name\":\"majority-pool\"}" > /dev/null
-post "/pool/invite" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"target_peer_id\":\"$PEER_C_ID\",\"pool_name\":\"majority-pool\"}" > /dev/null
-
-# Clear messages
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}" > /dev/null
-
-# A proposes releasing C
-PROPOSE3=$(post "/pool/propose-release" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"target_peer_id\":\"$PEER_C_ID\",\"reason\":\"done\"}")
-RELEASE3_ID=$(json_field "$PROPOSE3" "['data']['release_id']")
-QUORUM3=$(json_field "$PROPOSE3" "['data']['quorum_rule']")
-check "3-peer quorum is majority" "majority" "$QUORUM3"
-
-# B votes yes — should reach quorum (2/3 = majority)
-VOTE3=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"release_id\":\"$RELEASE3_ID\",\"vote\":\"yes\"}")
-VOTE3_STATUS=$(json_field "$VOTE3" "['data']['status']")
-check "3-peer release approved by majority (2/3)" "approved" "$VOTE3_STATUS"
-
-# --- Release rejection ---
-
-echo ""
-echo "=== Release rejection ==="
-
-# New proposal: A proposes releasing B
-PROPOSE_REJ=$(post "/pool/propose-release" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"target_peer_id\":\"$PEER_B_ID\",\"reason\":\"test rejection\"}")
-REJ_ID=$(json_field "$PROPOSE_REJ" "['data']['release_id']")
-
-# B votes no (1 yes, 1 no — still open with 3 members, need 2 for majority)
-VOTE_REJ_B=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"release_id\":\"$REJ_ID\",\"vote\":\"no\"}")
-VOTE_REJ_B_STATUS=$(json_field "$VOTE_REJ_B" "['data']['status']")
-check "1 yes 1 no is still open (3 members)" "open" "$VOTE_REJ_B_STATUS"
-
-# C votes no — now 2 no votes, quorum impossible (need 2 yes but only 1)
-VOTE_REJ_C=$(post "/pool/vote-release" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\",\"release_id\":\"$REJ_ID\",\"vote\":\"no\"}")
-VOTE_REJ_STATUS=$(json_field "$VOTE_REJ_C" "['data']['status']")
-check "Rejection after 2 no votes (quorum impossible)" "rejected" "$VOTE_REJ_STATUS"
-
-# --- Busy signaling ---
-
-echo ""
-echo "=== Pool throttle ==="
-
-# Clear messages first
-post "/message/check" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}" > /dev/null
-
-# A sets pool idle (should auto-approve — no recent cross-talk)
-IDLE_RES=$(post "/pool/set-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"minutes\":10,\"reason\":\"running tests\"}")
-IDLE_OK=$(json_field "$IDLE_RES" "['ok']")
-check "Set pool idle succeeded" "True" "$IDLE_OK"
-check_contains "Idle response has idle_until" "idle_until" "$IDLE_RES"
-check_contains "Idle response approved" "approved" "$IDLE_RES"
-
-# B should get pool_idle notification
-BMSG2=$(post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}")
-check_contains "B received pool_idle notification" "set pool idle" "$(json_field "$BMSG2" "['data']")"
-
-# Message check should include pool_throttles
-CMSG=$(post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}")
-check_contains "Message check includes pool_throttles" "pool_throttles" "$CMSG"
-
-# B sends a chat — should auto-clear the throttle
-post "/message/send" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"pool_name\":\"majority-pool\",\"body\":\"hey everyone\"}" > /dev/null
-
-# After auto-clear, peek should show pool_active
-PEEK_AFTER=$(post "/message/peek" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}")
-check_contains "Peek shows pool_active after auto-clear" "pool_active" "$PEEK_AFTER"
-
-# Clear messages for next tests
-post "/message/check" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}" > /dev/null
-
-# A sets idle again, then clears explicitly
-IDLE_RES2=$(post "/pool/set-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"minutes\":5,\"reason\":\"second round\"}")
-check "Second set-idle succeeded" "True" "$(json_field "$IDLE_RES2" "['ok']")"
-
-CLEAR_RES=$(post "/pool/clear-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\"}")
-check "Clear idle succeeded" "True" "$(json_field "$CLEAR_RES" "['ok']")"
-
-# B should get pool_active notification
-BMSG3=$(post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}")
-check_contains "B received pool_active notification" "Resume normal polling" "$(json_field "$BMSG3" "['data']")"
-
-# Non-setter cannot clear
-post "/message/check" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}" > /dev/null
-IDLE_RES3=$(post "/pool/set-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"minutes\":5}")
-CLEAR_FAIL=$(post "/pool/clear-idle" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\",\"pool_name\":\"majority-pool\"}")
-check_contains "Non-setter clear-idle rejected" "only the setter" "$CLEAR_FAIL"
-
-# Clean up throttle for next tests
-post "/pool/clear-idle" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_B_ID\",\"peer_secret\":\"$PEER_B_SECRET\"}" > /dev/null
-post "/message/check" "{\"peer_id\":\"$PEER_C_ID\",\"peer_secret\":\"$PEER_C_SECRET\"}" > /dev/null
-
-echo ""
-echo "=== Pool throttle edge cases ==="
-
-sleep 300 &
-SLEEP_PIDS+=($!)
-PID_D=$!
-
-REG_D=$(post "/register" "{\"pid\":$PID_D,\"pid_start\":\"$(date +%s)\",\"cwd\":\"/tmp/test-d\",\"name\":\"peer-delta\"}")
-PEER_D_ID=$(json_field "$REG_D" "['data']['id']")
-PEER_D_SECRET=$(json_field "$REG_D" "['data']['secret']")
-
-IDLE_FAIL=$(post "/pool/set-idle" "{\"peer_id\":\"$PEER_D_ID\",\"peer_secret\":\"$PEER_D_SECRET\",\"pool_name\":\"majority-pool\",\"minutes\":5}")
-check_contains "Non-member set-idle rejected" "not a member" "$IDLE_FAIL"
-
-# Deprecated endpoints return errors
-BUSY_DEP=$(post "/pool/set-busy" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\",\"minutes\":5}")
-check_contains "set-busy returns deprecated" "deprecated" "$BUSY_DEP"
-
-READY_DEP=$(post "/pool/set-ready" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"majority-pool\"}")
-check_contains "set-ready returns deprecated" "deprecated" "$READY_DEP"
-
-# Propose release by non-member should fail
-PROPOSE_FAIL=$(post "/pool/propose-release" "{\"peer_id\":\"$PEER_D_ID\",\"peer_secret\":\"$PEER_D_SECRET\",\"pool_name\":\"majority-pool\",\"target_peer_id\":\"$PEER_B_ID\"}")
-check_contains "Non-member propose-release rejected" "not a member" "$PROPOSE_FAIL"
+# Released clients never called these two; they were deprecated before.
+BUSY_DEP=$(post "/pool/set-busy" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\",\"minutes\":5}")
+check_contains "set-busy is gone" "this call was removed" "$BUSY_DEP"
+READY_DEP=$(post "/pool/set-ready" "{\"peer_id\":\"$PEER_A2_ID\",\"peer_secret\":\"$PEER_A2_SECRET\",\"pool_name\":\"release-pool\"}")
+check_contains "set-ready is gone" "this call was removed" "$READY_DEP"
 
 # --- Stale peer detection ---
 
 echo ""
-echo "=== Stale peer detection (undelivered message bounce) ==="
+echo "=== Offline recipients ==="
 
-# Register a new peer that will go stale
-STALE_PEER=$(post "/register" '{"name":"stale-peer","pid":99999,"pid_start":"fake_999","cwd":"/tmp/stale","git_root":"/tmp/stale","git_branch":"main"}')
+# A session that can come back, because it has a key
+STALE_PEER=$(post "/register" '{"name":"stale-peer","session_key":"stale","pid":99999,"pid_start":"fake_999","cwd":"/tmp/stale","git_root":"/tmp/stale","git_branch":"main"}')
 STALE_PEER_ID=$(json_field "$STALE_PEER" "['data']['id']")
 STALE_PEER_SECRET=$(json_field "$STALE_PEER" "['data']['secret']")
 check_contains "Stale peer registered" "\"ok\":true" "$STALE_PEER"
@@ -954,17 +764,8 @@ check_contains "Stale test pool created" "\"ok\":true" "$STALE_POOL"
 
 post "/pool/join" "{\"peer_id\":\"$STALE_PEER_ID\",\"peer_secret\":\"$STALE_PEER_SECRET\",\"pool_name\":\"stale-test-pool\"}" > /dev/null
 
-# Make the stale peer's last_seen very old but keep status active initially
-# (simulates a peer that stopped heartbeating but hasn't been cleaned up yet)
-# Must use ISO format with T and Z to match Node's Date serialization
-python3 << PYEOF
-import sqlite3, os, datetime
-db = sqlite3.connect(os.environ['CCT_DIR'] + '/cct.db')
-old_ts = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=120)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
-db.execute("UPDATE peers SET last_seen = ? WHERE id = ?", (old_ts, '$STALE_PEER_ID'))
-db.commit()
-db.close()
-PYEOF
+# Offline is who has said goodbye or was silent for 45 s. The time in the database no longer decides.
+post "/unregister" "{\"peer_id\":\"$STALE_PEER_ID\",\"peer_secret\":\"$STALE_PEER_SECRET\",\"pid\":99999,\"pid_start\":\"fake_999\"}" > /dev/null
 
 # Send message to pool — stale peer should be flagged
 STALE_SEND=$(post "/message/send" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"pool_name\":\"stale-test-pool\",\"body\":\"hello?\"}")
@@ -972,21 +773,19 @@ check_contains "Message sent despite stale recipient" "\"ok\":true" "$STALE_SEND
 check_contains "Stale recipients included in response" "stale_recipients" "$STALE_SEND"
 check_contains "Stale peer name in warning" "stale-peer" "$STALE_SEND"
 
-# DM to stale peer — peer still has status=active so DM should go through with warning
+# A DM is stored until it returns, and the sender is warned
 DM_STALE=$(post "/message/send" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"to_peer_id\":\"$STALE_PEER_ID\",\"body\":\"you there?\"}")
 check_contains "DM to stale peer succeeds" "\"ok\":true" "$DM_STALE"
 check_contains "DM stale recipient warning" "stale_recipients" "$DM_STALE"
 
-# DM to dead peer should be rejected
-python3 << PYEOF
-import sqlite3, os
-db = sqlite3.connect(os.environ['CCT_DIR'] + '/cct.db')
-db.execute("UPDATE peers SET status = 'dead' WHERE id = ?", ('$STALE_PEER_ID',))
-db.commit()
-db.close()
-PYEOF
-DM_DEAD=$(post "/message/send" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"to_peer_id\":\"$STALE_PEER_ID\",\"body\":\"you there?\"}")
-check_contains "DM to dead peer rejected" "not found or not active" "$DM_DEAD"
+check_contains "It gets both when it returns" "you there?" "$(inbox "$STALE_PEER_ID" "$STALE_PEER_SECRET")"
+
+# Peer D has no session key, so after its end nobody can be the same peer again.
+REG_D=$(post "/register" "{\"pid\":99998,\"pid_start\":\"fake_998\",\"cwd\":\"/tmp/test-d\",\"name\":\"peer-delta\"}")
+PEER_D_ID=$(json_field "$REG_D" "['data']['id']")
+post "/unregister" "{\"peer_id\":\"$PEER_D_ID\",\"peer_secret\":\"$(json_field "$REG_D" "['data']['secret']")\",\"pid\":99998,\"pid_start\":\"fake_998\"}" > /dev/null
+DM_DEAD=$(post "/message/send" "{\"peer_id\":\"$PEER_A_ID\",\"peer_secret\":\"$PEER_A_SECRET\",\"to_peer_id\":\"$PEER_D_ID\",\"body\":\"you there?\"}")
+check_contains "DM to a session that has ended is rejected" "no peer has the name or ID" "$DM_DEAD"
 
 # --- Hook benchmark ---
 
@@ -1107,12 +906,11 @@ OC_UNREG_1=$(post "/unregister" "{\"peer_id\":\"$OC_ID_1\",\"peer_secret\":\"$OC
 check_contains "opencode partial unregister acknowledged" "\"unregistered\":false" "$OC_UNREG_1"
 check "opencode partial unregister leaves 1 connection" "1" "$(json_field "$OC_UNREG_1" "['data']['connections_remaining']")"
 
-# Final unregister retires the peer; death drops pool memberships.
+# Final unregister retires the peer; memberships stay.
 OC_UNREG_2=$(post "/unregister" "{\"peer_id\":\"$OC_ID_1\",\"peer_secret\":\"$OC_SECRET_1\",\"pid\":$OC_PID_2,\"pid_start\":\"$OC_PIDSTART_2\"}")
 check_contains "opencode final unregister retires peer" "\"unregistered\":true" "$OC_UNREG_2"
 
-# Revive: same session_key after death -> same id and the dropped pool
-# membership is restored (ARCHITECTURE D11b pairing).
+# Revive: same session_key -> same id, still a member of its pool (ARCHITECTURE D11b).
 OC_REG_3=$(post "/register" "{\"pid\":$OC_PID_1,\"pid_start\":\"$OC_PIDSTART_1\",\"runtime\":\"opencode\",\"session_key\":\"opencode:integration-1\",\"host_pid\":$OC_PID_1,\"host_pid_start\":\"$OC_PIDSTART_1\",\"cwd\":\"/tmp/opencode\",\"name\":\"oc-third\",\"name_is_explicit\":true}")
 check "opencode revive reuses same peer id" "$OC_ID_1" "$(json_field "$OC_REG_3" "['data']['id']")"
 check "opencode explicit rename on revive" "oc-third" "$(json_field "$OC_REG_3" "['data']['name']")"
