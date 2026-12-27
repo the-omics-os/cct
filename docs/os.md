@@ -144,9 +144,10 @@ A pool message carries one more line, such as `Pool "billing", to you.` or `Pool
 
 `os-extension.ts` owns one footer key, `cct`. It renders
 `CCT: <peer name> | DM(n) | @<pool>(n) | @<pool>(n) | …`: the peer name first, then
-direct unread as `DM(n)`, then one `|` segment for each unread pool. A quiet session
-shows identity alone. Counts come only from an unread flag that is no older than 30
-seconds and only for non-zero entries. A real pool named `DM` renders as `@DM(n)`, and
+direct unread as `DM(n)`, then one `|` segment for each unread pool, then `notices(n)`
+for notices of the broker, which only a check shows. A quiet session
+shows identity alone. The counts of direct and pool messages come only from an unread flag that is no older than 30
+seconds and only for non-zero entries; the number of notices comes from the body feed. A real pool named `DM` renders as `@DM(n)`, and
 a `|` inside a pool name renders as `¦`. Usual states (scheduled, appended, pending)
 are omitted. Short exceptional states such as `auto-wake off`, `delivery failed` or
 `flags stale` appear as an extra segment. Full diagnostics stay in `/cct-wake`.

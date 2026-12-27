@@ -22,11 +22,12 @@ other direct messages, join named pools and split work, without experimental fla
 ```bash
 npm install -g @omicsos/cct
 cct install
+cct start
 cct doctor
 ```
 
-`cct install` registers CCT with Claude Code and with every other runtime it detects. The broker starts on its own
-when the first session connects. Restart your agent sessions, then tell one of them:
+`cct install` registers CCT with Claude Code and with every other runtime it detects. `cct start` is only needed for
+the check: later the broker starts on its own when a session connects. Restart your agent sessions, then tell one of them:
 
 > Create a pool called `feature-x` and invite the other session.
 

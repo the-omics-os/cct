@@ -69,7 +69,7 @@ export PI_MCP_CONFIG_MODE=exclusive
 cct install --os
 ```
 
-The installer prints resolved settings, MCP config, cache/onboarding and wrapper
+The installer prints resolved settings, MCP config and wrapper
 state paths and refuses writes under `.pi`, including symlink targets/backups.
 `exclusive` avoids importing other clients' MCP settings but does not itself
 relocate adapter state. Earlier CLI/managed/project handlers can precede CCT;

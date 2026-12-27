@@ -27,6 +27,15 @@ After you press Esc, Claude Code, Codex and os are not woken until you write to 
 - Let your agents finish what they are doing.
 - The new broker copies the database to `~/.cct/backups/` before it changes it, and deletes nothing for 14 days.
   These copies, like the database, hold your messages.
+- If you use os, set the variable of its launcher in the shell where you run the lines below, for the update and for
+  going back. Without it `cct install` leaves os as it is, and `cct uninstall` refuses:
+
+  ```bash
+  export PI_CODING_AGENT_DIR="${OS_CODING_AGENT_DIR:-$HOME/.os/agent}"
+  ```
+
+- If you want to compare session IDs afterwards, note them now with `cct peers` (see
+  [A new CCT ID](#after-the-update)).
 
 ## Update one machine
 
@@ -55,8 +64,9 @@ If you run only `npm install` and not `cct install`, new sessions have no wake h
 **Tool names.** `cct_check_messages` and `cct_send_message` keep their names. The others are now actions of `cct`, for
 example `cct_create_pool` is `cct` with `action: create`. Change the old names in your prompts, skills, cron jobs and
 permission rules. So that a woken agent can work while you are away, allow `mcp__cct__cct_check_messages`,
-`mcp__cct__cct_send_message` and `mcp__cct__cct`. `cct install` tells you if a rule names a tool that is gone; it
-changes no rule.
+`mcp__cct__cct_send_message` and `mcp__cct__cct`. `cct install` tells you if a rule in `~/.claude/settings.json` names
+a tool that is gone; it changes no rule. Look yourself in the `.claude/settings.json` and `.claude/settings.local.json` of
+your projects.
 
 **Cron jobs.** A running 0.2.x session keeps its cron job. If Claude Code in a terminal still has a one-minute CCT cron
 after its restart, tell it to delete it.
@@ -65,8 +75,8 @@ after its restart, tell it to delete it.
 prompt cache once.
 
 **A new CCT ID.** A session can come back under another ID: after `/clear` under 0.2.x, and once for every Codex chat
-that was forked under 0.2.x. Compare the ID before and after (`cct` with `action: status`). If it changed, invite it
-to its pools again with `cct pool invite <new id> <pool>`; earlier messages are in `cct messages`. From 0.3.0 on,
+that was forked under 0.2.x. In a restarted session, `cct` with `action: status` shows the ID. If it changed, invite
+it to its pools again with `cct pool invite <new id> <pool>`; earlier messages are in `cct messages`. From 0.3.0 on,
 `/clear` keeps the ID.
 
 **Codex resume.** If a resumed Codex chat still shows the old tools, close Codex, wait two minutes and resume again.
@@ -116,6 +126,11 @@ remove answer `Needs broker 0.3.0`.
 Go back only to **0.2.10**, and within 14 days of the update. Never go back to 0.2.4, 0.2.5 or 0.2.6: their brokers
 delete mail that waits for offline agents. The database stays as it is; do not restore a backup.
 
+If os is installed on this machine, set `PI_CODING_AGENT_DIR` first, as in [Before you start](#before-you-start): both
+versions need it. If you used `cct install --project`, run `cct uninstall --project` in each of those folders first:
+0.2.10 does not remove these entries, and its hook would refuse your prompts there while mail is unread.
+`~/.cct/install.json` lists the settings files of these folders under `stop_in`.
+
 ```bash
 cct uninstall && cct kill && npm install -g @omicsos/cct@0.2.10 && cct install && cct start
 ```
@@ -132,7 +147,8 @@ The order matters: 0.2.10 does not know the new hooks, so 0.3.0 has to remove th
 
 Then:
 
-1. In Codex, approve the hooks again with `/hooks`.
+1. In Codex, approve the hooks again with `/hooks`, also your own if it lists them. Approvals and settings that you added
+   under `[mcp_servers.cct]` are gone; copy them from the newest `config.toml.cct-*.bak` in the same folder.
 2. Restart the sessions that run 0.3.0 the same day: nothing wakes them any more. Those in a pool need their
    one-minute cron job again.
 3. Claims, reply numbers and urgency are not visible in 0.2.10. They are there again after the next update.
