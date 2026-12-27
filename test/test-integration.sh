@@ -101,13 +101,13 @@ trap cleanup EXIT
 # --- Unit tests (no broker needed) ---
 
 echo "=== Codex session resolution unit tests ==="
-if npx tsx "$(cd "$(dirname "$0")" && pwd)/test-codex-session.ts"; then
+if npx tsx "$(cd "$(dirname "$0")" && pwd)/unit/codex-session.test.ts"; then
   pass "codex-session unit tests"
 else
   fail "codex-session unit tests"
 fi
 
-if npx tsx "$(cd "$(dirname "$0")" && pwd)/test-compact-surface.ts"; then
+if npx tsx "$(cd "$(dirname "$0")" && pwd)/cache/compact-surface.test.ts"; then
   pass "compact-surface unit tests"
 else
   fail "compact-surface unit tests"
@@ -150,7 +150,7 @@ check "Broker health returns ok" "True" "$HEALTH_OK"
 
 echo ""
 echo "=== Compact server surface ==="
-if CCT_PORT="$BROKER_PORT" CCT_DIR="$CCT_DIR" CCT_TOKEN="" npx tsx "$(cd "$(dirname "$0")" && pwd)/test-compact-surface.ts" --integration; then
+if CCT_PORT="$BROKER_PORT" CCT_DIR="$CCT_DIR" CCT_TOKEN="" npx tsx "$(cd "$(dirname "$0")" && pwd)/cache/compact-surface.test.ts" --integration; then
   pass "compact surface end-to-end against isolated broker"
 else
   fail "compact surface end-to-end against isolated broker"

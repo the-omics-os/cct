@@ -1,4 +1,4 @@
-// Fake grok host for test-grok.ts. It is a real process named "grok" (`ps -o comm=`
+// Fake grok host for e2e/grok.test.ts. It is a real process named "grok" (`ps -o comm=`
 // reports it like the real binary) that runs CCT's server.ts as an MCP child over stdio,
 // exactly as grok does, and can run commands as its own children so a hook or CLI sees
 // $PPID == this pid. Commands arrive as JSON lines on stdin; replies leave as JSON lines.
