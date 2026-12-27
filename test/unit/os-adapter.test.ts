@@ -246,10 +246,10 @@ test("no answer: what is known stays in the feed, and the next look asks again",
   await s.told();
   assert.deepEqual(s.ids, [[1, 2], []]);
 });
-test("a broker of 0.2.x gives the messages through its old call", async () => {
+for (const code of ["not_found", "unauthorized"]) test(`${code}: the old call gives the messages, from a broker of 0.2.x or without a token`, async () => {
   const s = new Session();
   s.unread = [message(1), inPool(2)];
-  s.fault = (path) => (path === "/message/inbox" ? { ok: false, error: "not found", code: "not_found" } : undefined);
+  s.fault = (path) => (path === "/message/inbox" ? { ok: false, error: code, code } : undefined);
   await s.told();
   assert.equal(s.calls.at(-1)!.path, "/message/peek");
   assert.deepEqual(s.ids, [[1], [2]]);

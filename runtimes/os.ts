@@ -175,7 +175,8 @@ class Feed {
   private async inbox({ link, peer }: Now, exclude_ids: number[]) {
     const request = { peer_id: peer.id, peer_secret: peer.secret, exclude_ids, limit: INBOX_ROWS, max_bytes: INBOX_BYTES };
     const answer = await link.client.post("/message/inbox", request);
-    return !answer.ok && answer.code === "not_found" ? new OldBroker(link.client).post("/message/inbox", request) as Promise<typeof answer> : answer;
+    // Like the loop: an old broker, or one that misses the token, which the old call does not need until the broker is strict.
+    return !answer.ok && ["not_found", "unauthorized"].includes(answer.code ?? "") ? new OldBroker(link.client).post("/message/inbox", request) as Promise<typeof answer> : answer;
   }
 
   // --- Receipts ---

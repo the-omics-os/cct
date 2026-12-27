@@ -1,5 +1,5 @@
 // A simulated os session with the real extension and the real server: what the model reads, and what starts it. Also an extension of 0.2.10
-// with the new server, and the new extension with a server of 0.2.10, because the parts are not replaced at the same moment.
+// with the new server, and the new one with a server or a broker of 0.2.10, because the parts are not replaced at the same moment.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, finish } from "../harness/check.ts";
@@ -83,26 +83,18 @@ const last = (a: Os) => a.requests.at(-1)!;
   await until("a run", () => a.settledRuns === 7);
   check("/cct-wake resume lets it start", tokens(last(a).text).at(-1) === sent);
   await read(box, a);
-  check("every request only appends to the one before", onlyAppends(a), a.requests.map(({ text }) => text).join("\n=====\n"));
-  const all = tokens(last(a).text);
-  check("no message stands there twice", new Set(all).size === all.length, all.join());
-  await box.close();
-}
-{
-  const box = await sandbox();
-  await box.startBroker();
-  const sender = await box.agent("sender"), a = await os(box, "session-1");
-  await surface.create(sender, "billing");
-  await surface.join(a.agent, "billing");
+
   for (let i = 0; i < 25; i++) await send(sender, "@billing", { urgency: "next" });
   await until("the footer counts them", () => a.footer.includes("@billing(25)"));
   await sleep(1_500);
-  check("many messages with `next` start nothing", a.requests.length === 0);
-  const sent = await send(sender, `@billing/${a.agent.id}`);
-  await until("the message", () => !!a.requests.length && tokens(last(a).text).includes(sent), 15_000).catch(() => {});
-  const all = a.requests.length ? tokens(last(a).text) : [];
-  check("a message that starts a run is not lost behind more of them than one feed holds", all.length === 26 && new Set(all).size === 26 && all.at(-1) === sent, `${a.footer}: ${all}`);
-  check("again every request only appends", onlyAppends(a));
+  check("many messages with `next` start nothing", a.settledRuns === 7);
+  sent = await send(sender, `@billing/${id}`);
+  await until("a run reads the last message", () => tokens(last(a).text).includes(sent));
+  check("a message that starts a run is not held back by more of them than one feed holds", tokens(last(a).text).slice(-26).join() === Array.from({ length: 26 }, (_, i) => sent - 25 + i).join(), last(a).text);
+  await read(box, a);
+  check("every request only appends to the one before", onlyAppends(a), a.requests.map(({ text }) => text).join("\n=====\n"));
+  const all = tokens(last(a).text);
+  check("no message stands there twice", new Set(all).size === all.length, all.join());
   await box.close();
 }
 {
@@ -131,6 +123,24 @@ const last = (a: Os) => a.requests.at(-1)!;
   check("server of 0.2.10 with the new extension: a direct message starts a run", tokens(last(a).text).join() === `${sent}`, last(a).text);
   await read(box, a);
   check("and is received", true);
+  await box.close();
+}
+{
+  const box = await sandbox({ broker: exportRef("v0.2.10") });
+  await box.startBroker();
+  const sender = await box.agent("sender"), a = await os(box, "session-1", { repo: REPO });
+  await surface.create(sender, "billing");
+  await surface.join(a.agent, "billing");
+  const quiet = await send(sender, "@billing");
+  await until("the footer counts it", () => a.footer.includes("@billing(1)"));
+  await sleep(1_500);
+  check("broker of 0.2.10: a pool message has no urgency and starts nothing", a.requests.length === 0, a.footer);
+  const sent = await send(sender, a.agent.id);
+  await until("a run", () => a.settledRuns === 1);
+  check("a direct message starts a run, which reads both", tokens(last(a).text).join() === `${quiet},${sent}`, last(a).text);
+  await read(box, a);
+  await sleep(2_500);   // The server asks this broker every 2 s.
+  check("and nothing comes twice", a.requests.length === 1, a.footer);
   await box.close();
 }
 finish();
