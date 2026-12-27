@@ -60,8 +60,8 @@ const c = await lonely.agent("c");
 const own = readFileSync(join(lonely.root, "pids"), "utf8").split("\n").find((line) => line.endsWith("broker.ts"))?.split(" ")[0];
 check("a broker that a session started is known", own && alive(Number(own)));
 let left = "";
-await lonely.close().catch((error) => { left = error.message; });
-check("close() reports what was left and ends it", c.id && left.includes(`process ${own}`) && !alive(Number(own)), left);
+await lonely.close().catch((error) => { left = error.message; });   // It can end a broker of 0.3.0 properly and must report one of 0.2.x.
+check("close() ends it", c.id && !alive(Number(own)), left);
 rmSync(lonely.root, { recursive: true, force: true });
 
 const victim = spawn(process.execPath, [...process.execArgv, process.argv[1], "victim"], { stdio: ["ignore", "pipe", "inherit"] });

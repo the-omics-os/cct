@@ -5,7 +5,7 @@
 //   const a = await box.agent("key-a"), b = await box.agent("key-b", { runtime: "codex" });
 //   await a.tool("cct_send_message", { to: b.id, message: "hello" });
 //   await box.close();                               // throws if a process is left; keeps the folder after a failure
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -201,8 +201,8 @@ export class Sandbox {
   readonly violations: string[] = [];
   /** HOME, CCT_DIR, CCT_PORT, CCT_HOST, CCT_BROKER, PATH, and NODE_OPTIONS for guard.mjs. */
   env!: Env;
+  /** The broker that startBroker() started or took over. */
   brokerPid = 0;
-  private broker?: ChildProcess;
   private brokerRepo: string;
   private recorded = new Map<number, number>();
   private used = false;
@@ -241,35 +241,49 @@ export class Sandbox {
   /** Remembers a process that must be gone when the sandbox closes. */
   record(pid: number): void { if (pid) this.recorded.set(pid, Date.now()); }
 
+  /**
+   * Starts a broker and waits for /health. Running sessions of 0.3.0 start one too when theirs is gone. If theirs was faster it is
+   * taken over, or replaced if `repo` or `env` ask for a certain one.
+   */
   async startBroker(o: { repo?: string; env?: Env } = {}): Promise<void> {
-    if (this.broker) throw new Error("the broker runs already");
     this.brokerRepo = o.repo ?? this.brokerRepo;
-    const path = join(this.root, "broker.log");
-    for (let attempt = 1; ; attempt++) {
+    const path = join(this.root, "broker.log"), answers = async () => (await request(`${this.url}/health`, { method: "GET", ms: 1_000 })).status === 200;
+    let exit: number | null = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      if (this.noted()) {
+        if (!o.repo && !o.env) { this.brokerPid = this.noted(); return; }
+        await this.stopBroker();
+      }
       const log = openSync(path, "a", 0o600);
       const child = spawn(process.execPath, program(this.brokerRepo, "broker"), { env: this.checked({ ...this.env, ...o.env }), cwd: this.root, stdio: ["ignore", log, log] });
       closeSync(log);
-      let ended = false;
-      child.once("exit", () => { ended = true; if (this.broker === child) this.broker = undefined; });
+      this.record(child.pid!);
+      const ended = () => child.exitCode !== null || child.signalCode !== null;
       try {
-        await until("the broker answers", async () => ended || (await request(`${this.url}/health`, { method: "GET", ms: 1_000 })).status === 200, 5_000);
-        if (!ended) { this.broker = child; this.brokerPid = child.pid!; this.record(child.pid!); return; }
+        await until("the broker answers", async () => ended() || await answers(), 5_000);
+        if (!ended() && [0, child.pid].includes(this.noted())) { this.brokerPid = child.pid!; return; }
       } catch { child.kill("SIGKILL"); }
-      const text = readFileSync(path, "utf8");
-      // Somebody else took the port since it was chosen. Agents know the old one, so this works only before the first.
-      if (ended && !this.used && attempt < 5 && (child.exitCode === 3 || text.includes("EADDRINUSE"))) { await this.choosePort(); continue; }
-      throw new Error(`the broker did not start (exit ${child.exitCode}):\n${text}`);
+      if (this.noted()) continue;
+      exit = child.exitCode;
+      // A stranger took the port since it was chosen. Agents know the old one, so another port works only before the first of them.
+      if (this.used || exit !== 3 && !readFileSync(path, "utf8").includes("EADDRINUSE")) break;
+      await this.choosePort();
     }
+    throw new Error(`the broker did not start (exit ${exit}):\n${readFileSync(path, "utf8")}`);
   }
+  /** The PID in broker.json, 0 if it is no living process of this sandbox. Brokers of 0.2.x write no such file. */
+  private noted(): number {
+    try { const { pid } = JSON.parse(readFileSync(join(this.dir, "broker.json"), "utf8")); return this.known().get(pid)?.alive() ? pid : 0; } catch { return 0; }
+  }
+  get brokerAlive(): boolean { return !!this.noted() || !!this.known().get(this.brokerPid)?.alive(); }
+  /** Ends the broker that serves this sandbox, also one that a session of 0.3.0 started. */
   async stopBroker(signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<void> {
-    const child = this.broker;
-    if (!child) return;
-    const gone = new Promise<void>((ok) => child.once("exit", () => ok()));
-    child.kill(signal);
-    await Promise.race([gone, sleep(5_000).then(() => { throw new Error(`the broker ignored ${signal}`); })]);
+    const pid = this.noted() || this.brokerPid, broker = this.known().get(pid);
+    this.brokerPid = 0;
+    if (!broker?.alive()) return;
+    process.kill(pid, signal);
+    await until(`the broker ends after ${signal}`, () => !alive(pid), 5_000);
   }
-  /** The broker that startBroker() started still runs. */
-  get brokerAlive(): boolean { return !!this.broker; }
 
   /** An agent that does not run yet: start() it, or startHost() first. */
   prepare(key: string, o: AgentOptions = {}): Agent {
@@ -297,18 +311,15 @@ export class Sandbox {
     return { ...reply.json, status: reply.status };
   }
 
-  private leftover(): Map<number, string> {
-    const known = new Map([...this.recorded].map(([pid, at]) => [pid, { at, name: "" }]));
+  /** Every process that belongs to this sandbox. The start time tells whether a PID still is that process; ps knows whole seconds only. */
+  private known(): Map<number, { name: string; alive(): boolean }> {
+    const all = new Map<number, { name: string; alive(): boolean }>();
+    const add = (pid: number, at: number, name: string) => all.set(pid, { name, alive: () => alive(pid) && Math.abs(startedAt(pid) - at) < 3_000 });
+    for (const [pid, at] of this.recorded) add(pid, at, "");
     try {
-      for (const line of readFileSync(join(this.root, "pids"), "utf8").trim().split("\n")) {
-        const [pid, at, name] = line.split(" ");
-        known.set(Number(pid), { at: Number(at), name });
-      }
+      for (const line of readFileSync(join(this.root, "pids"), "utf8").trim().split("\n")) { const [pid, at, name] = line.split(" "); add(Number(pid), Number(at), name); }
     } catch { /* No Node process was started. */ }
-    const left = new Map<number, string>();
-    // The start time tells whether the PID still is our process; ps knows whole seconds only.
-    for (const [pid, { at, name }] of known) if (alive(pid) && Math.abs(startedAt(pid) - at) < 3_000) left.set(pid, name);
-    return left;
+    return all;
   }
 
   /** Ends hosts, then the broker. Throws if a process was left (it is killed) or a simulator found a broken rule. */
@@ -316,11 +327,12 @@ export class Sandbox {
     process.removeListener("exit", this.onDie);
     await Promise.all([...this.hosts].map((host) => host.quit()));
     await this.stopBroker();
-    let left = this.leftover();
-    for (let i = 0; left.size && i < 20; i++) { await sleep(100); left = this.leftover(); }
-    for (const pid of left.keys()) try { process.kill(pid, "SIGKILL"); } catch { /* It just ended. */ }
-    for (let i = 0; i < 20 && [...left.keys()].some(alive); i++) await sleep(50);
-    const problems = [...left].map(([pid, name]) => `process ${pid} ${name} was left`).concat(this.violations);
+    const remaining = () => [...this.known()].filter(([, entry]) => entry.alive());
+    let left = remaining();
+    for (let i = 0; left.length && i < 20; i++) { await sleep(100); left = remaining(); }
+    for (const [pid] of left) try { process.kill(pid, "SIGKILL"); } catch { /* It just ended. */ }
+    for (let i = 0; i < 20 && left.some(([pid]) => alive(pid)); i++) await sleep(50);
+    const problems = left.map(([pid, { name }]) => `process ${pid} ${name} was left`).concat(this.violations);
     if (o.keep || problems.length || failures()) console.log(`     kept: ${this.root}`);
     else rmSync(this.root, { recursive: true, force: true });
     if (problems.length) throw new Error(`sandbox: ${problems.join("; ")}`);
