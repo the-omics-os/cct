@@ -59,7 +59,7 @@ for (const [name, { o, wake, limit }] of Object.entries(KINDS)) {
   const { version } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")), tag = git("describe", "--tags", "--abbrev=0", "--match", "v*").trim();
   const section = readFileSync(join(REPO, "CHANGELOG.md"), "utf8").split(/^## /m).find((part) => part.startsWith(version)) ?? "";
   const changed = git("diff", "--name-only", tag, "--", FIXTURES).trim() || git("ls-files", "--others", FIXTURES).trim();
-  check(`the changelog names a change since ${tag}`, tag === `v${version}` || !changed || /prompt cache/i.test(section), changed);
+  check(`the changelog names a change since ${tag}`, tag === `v${version}` || !changed || /prompt[- ]cache/i.test(section), changed);
 }
 
 console.log("--- It stays the same while the session lives");
