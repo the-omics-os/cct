@@ -1,6 +1,6 @@
 // Real isolated broker + real MCP servers (os and claude runtimes). Proves the server's
 // flag writer and the footer reader agree on actual broker output: a real pool named DM,
-// pool names with delimiters, and no stale pool summary after cct_check_messages.
+// a pool whose old name breaks the rule for names and so appears by its ID, and no stale pool summary after cct_check_messages.
 // The claude run covers a server that writes the flag only when it changes. Private HOME/CCT_DIR/port; never a live broker.
 // Run: node test/run.mjs test/e2e/os-footer-broker.test.ts
 import assert from "node:assert/strict";
@@ -76,12 +76,14 @@ async function scenario(runtime: Runtime): Promise<void> {
 
     // Pools with delimiter-bearing names and a real pool named DM. Recipient joins via MCP.
     const names = ["DM", "a,b:c|d%e", "quiet"];
+    let oddPool = "";
     for (const name of names) {
       const created = await post("/pool/create", { ...auth, name: name.replace(/[^a-z]/gi, "-") });
       // New pools cannot have such a name, but one from before 0.3.0 keeps it.
       const db = new DatabaseSync(resolve(dir, "cct.db"));
       db.prepare("UPDATE pools SET name = ? WHERE id = ?").run(name, created.pool_id);
       db.close();
+      if (name === "a,b:c|d%e") oddPool = created.pool_id;
     }
     for (const name of names) {
       const joined: any = await client.callTool({ name: "cct", arguments: { action: "join", pool: name } });
@@ -106,11 +108,11 @@ async function scenario(runtime: Runtime): Promise<void> {
     const brokerRows = (await oracle()).by_pool.filter((row) => row.count > 0);
     const brokerDirect = brokerRows.find((row) => row.pool_id === null)?.count ?? 0;
     const brokerPools = brokerRows.filter((row) => row.pool_id !== null)
-      .map((row) => ({ name: row.pool_name ?? "", count: row.count })).sort((a, b) => a.name.localeCompare(b.name));
+      .map((row) => ({ name: row.pool_id === oddPool ? oddPool : row.pool_name ?? "", count: row.count })).sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(parsed.direct, brokerDirect, `${runtime} direct count equals broker direct row`);
     assert.deepEqual([...parsed.pools].sort((a, b) => a.name.localeCompare(b.name)), brokerPools, `${runtime} pool rows equal broker rows`);
     assert.ok(parsed.pools.some((pool) => pool.name === "DM"), "real pool named DM is a pool");
-    assert.ok(parsed.pools.some((pool) => pool.name === "a,b:c|d%e" && pool.count === 3), "delimiter pool name is exact");
+    assert.ok(parsed.pools.some((pool) => pool.name === oddPool && pool.count === 3), "a name against the rule never reaches the flag");
     assert.ok(!parsed.pools.some((pool) => pool.name === "quiet"), "zero-count membership does not render");
     console.log(`PASS ${runtime} server flag matches broker rows: ${flagRaw.trim()}`);
 
@@ -120,11 +122,10 @@ async function scenario(runtime: Runtime): Promise<void> {
       assert.equal(identity.kind, "peer");
       const footer = renderFooter(identity, unreadView(flagRaw, Date.now()));
       assert.ok(footer.startsWith(`CCT: ${identity.name}`), footer);
-      // Each unread pool is its own `|` segment; the escaped flag decodes to the exact name,
-      // with a pipe shown as ¦ so it cannot be mistaken for a separator.
+      // Each unread pool is its own `|` segment.
       const segments = footer.split(" | ");
       assert.equal(segments[0], `CCT: ${identity.name}`, footer);
-      assert.ok(segments.includes(`DM(${brokerDirect})`) && segments.includes("@DM(1)") && segments.includes("@a,b:c¦d%e(3)"), footer);
+      assert.ok(segments.includes(`DM(${brokerDirect})`) && segments.includes("@DM(1)") && segments.includes(`@${oddPool}(3)`), footer);
       assert.ok(!segments.some((segment) => segment.startsWith("@quiet")), "zero-count membership is not a segment");
       console.log(`PASS os footer from real flag: ${footer}`);
     }
