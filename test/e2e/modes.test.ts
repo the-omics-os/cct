@@ -189,7 +189,8 @@ if (WHAT === "cuts") {
     request.pipe(http.request({ host: "127.0.0.1", port: box.env.CCT_PORT, method: request.method, path: request.url, headers: request.headers, agent: false }, (reply) => {
       if (request.url === "/message/send" && !lost++) reply.resume().on("end", () => request.socket.destroy());
       else reply.pipe(answer.writeHead(reply.statusCode!, reply.headers));
-    }));
+    // A wait that still goes through here when the broker ends.
+    }).on("error", () => answer.destroy()));
   });
   const again = await surface.send(window.agent, sender.id, "tok-20-end");
   repaired();
