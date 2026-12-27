@@ -1,6 +1,6 @@
 // Small helpers for every test: paths, ports, waiting, process facts.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -54,8 +54,15 @@ export function startedAt(pid: number): number {
   return Date.parse(`${out.stdout.trim()} UTC`) || 0;
 }
 
-/** The start time in the form that sessions send as `pid_start`. A broker takes another form for another process. */
-export const pidStart = (pid = process.pid) => spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim().replace(/\s+/g, "_");
+/** The start time in the form that sessions send as `pid_start`. A broker of 0.2.x takes another form for another process. */
+export function pidStart(pid = process.pid): string {
+  try {   // Linux: clock ticks since the start of the computer.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  } catch {
+    return spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim().replace(/\s+/g, "_");
+  }
+}
 
 /** The folder with the hooks. A program is named by its checkout, or by `<package>/dist` for the compiled form. */
 export const packageRoot = (repo: string) => existsSync(join(repo, "package.json")) ? repo : dirname(repo);
