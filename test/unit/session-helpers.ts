@@ -12,6 +12,7 @@ process.chdir(dir);
 process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
 
 const { BrokerUnreachable } = await import("../../shared/client.ts");
+const { VERSION } = await import("../../shared/version.ts");
 const { blocks, takePage } = await import("../../shared/message-rules.ts");
 const { SessionFiles } = await import("../../session/files.ts");
 const { Loop } = await import("../../session/loop.ts");
@@ -122,7 +123,7 @@ export class FakeBroker {
       }
       case "/message/read": this.read.push(...body.message_ids); this.change(); return { ok: true, data: { marked_read: body.message_ids.length } };
       case "/pool/context": return this.context ? { ok: true, data: this.context } : { ok: false, error: "not found", code: "not_found" };
-      case "/health": return { ok: true, data: { status: "ok", peers: 0, pools: 0, protocol: 2, version: "0.3.0" } };
+      case "/health": return { ok: true, data: { status: "ok", peers: 0, pools: 0, protocol: 2, version: VERSION } };
       default: return { ok: true, data: {} };
     }
   }
