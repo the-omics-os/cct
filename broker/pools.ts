@@ -56,6 +56,7 @@ export function poolsInUse(): PoolRow[] {
   return [...new Map(rows.filter(({ member }) => member === null || isOnline(member)).map(({ member, ...pool }) => [pool.id, pool])).values()];
 }
 
+/** For lists. The history shows no notices, so none is the last message. */
 const lastMessageAt = (poolId: string): string | null => get<{ created_at: string }>(
   "SELECT created_at FROM messages WHERE pool_id = ? AND from_id <> 'system' ORDER BY seq DESC LIMIT 1", poolId)?.created_at ?? null;
 
@@ -159,8 +160,11 @@ function managedPool(body: Body, by: string): PoolRow {
 }
 
 /** Nobody is online, and the last message, or without one the pool itself, is a week old. Then somebody else may have the name. */
-const sleeps = (pool: PoolRow, members: PeerRow[]): boolean =>
-  !members.some(({ id }) => isOnline(id)) && now() - Date.parse(lastMessageAt(pool.id) ?? pool.created_at) >= NAME_FREE_AFTER_MS;
+function sleeps(pool: PoolRow, members: PeerRow[]): boolean {
+  // Notices count here: a pool to which somebody was invited yesterday is in use.
+  const last = get<{ created_at: string }>("SELECT created_at FROM messages WHERE pool_id = ? ORDER BY seq DESC LIMIT 1", pool.id)?.created_at ?? pool.created_at;
+  return !members.some(({ id }) => isOnline(id)) && now() - Date.parse(last) >= NAME_FREE_AFTER_MS;
+}
 
 export function createPool(by: PeerRow | typeof CLI, body: Body): PoolCreateResponse {
   const name = required(body, "name", "string"), purpose = optional(body, "purpose", "string") ?? "";
