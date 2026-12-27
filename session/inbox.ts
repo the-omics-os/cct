@@ -121,6 +121,6 @@ export class Inbox {
   private note(me: Me): void {
     const shown = this.shownTo(me);
     for (const id of this.handed()) shown.add(id);
-    this.loop.files.noteHanded(me.id, [...shown]);
+    this.loop.files.noteHanded(this.shown);
   }
 }

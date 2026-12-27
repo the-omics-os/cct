@@ -157,9 +157,13 @@ export class SessionFiles {
   // --- IDs that were handed over and are not confirmed ---
 
   private readonly handed = join(SESSIONS_DIR, `${process.pid}.handed`);
-  /** The next server of this peer marks these messages as shown again if this one ends before they are read. */
-  noteHanded(peerId: string, ids: readonly number[]): void {
-    if (ids.length) put(this.handed, `1|${peerId}|${ids.join(",")}`);
+  /**
+   * The next server of a peer marks these messages as shown again if this one ends before they are read. One line for each peer, because
+   * a session can go on to another conversation.
+   */
+  noteHanded(shown: ReadonlyMap<string, ReadonlySet<number>>): void {
+    const lines = [...shown].filter(([, ids]) => ids.size).map(([peerId, ids]) => `1|${peerId}|${[...ids].join(",")}`);
+    if (lines.length) put(this.handed, lines.join("\n"));
     else remove(this.handed);
   }
   /** What servers of this peer left when they ended. */
@@ -168,10 +172,11 @@ export class SessionFiles {
     for (const name of names(SESSIONS_DIR)) {
       const [pid, kind] = name.split(".");
       if (kind !== "handed" || Number(pid) === process.pid || alive(Number(pid))) continue;
-      const path = join(SESSIONS_DIR, name), [, peer, ids = ""] = read(path).split("|");
-      if (peer !== peerId) continue;
-      found.push(...ids.split(",").map(Number).filter(Boolean));
-      remove(path);
+      const path = join(SESSIONS_DIR, name), lines = read(path).split("\n"), rest = lines.filter((line) => line.split("|")[1] !== peerId);
+      if (rest.length === lines.length) continue;
+      for (const line of lines) if (!rest.includes(line)) found.push(...(line.split("|")[2] ?? "").split(",").map(Number).filter(Boolean));
+      if (rest.length) put(path, rest.join("\n"));
+      else remove(path);
     }
     return found;
   }

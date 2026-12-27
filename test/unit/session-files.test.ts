@@ -94,7 +94,7 @@ test("a disk that takes nothing: no error, and written later", () => {
   const files = new SessionFiles(runtime());
   chmodSync(sessions, 0o500);
   files.write(peer, nothing);
-  files.noteHanded(peer.id, [1]);
+  files.noteHanded(new Map([[peer.id, new Set([1])]]));
   chmodSync(sessions, 0o700);
   assert.deepEqual(readdirSync(sessions), []);
   files.write(peer, nothing);

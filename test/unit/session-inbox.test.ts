@@ -168,6 +168,24 @@ test("a change of identity drops what was handed over; it stays unread for the o
   assert.match(await inbox.check(2, never), /shown again/);
 });
 
+test("what was handed over before a change of identity is still marked after the end of this server", async () => {
+  const { broker, inbox, self, me } = await start();
+  broker.message(me);
+  await inbox.check(1, never);
+  self.adapter.now = { id: "two", cleared: false };
+  await self.loop.identity.follow();
+  broker.message(self.id!);
+  await inbox.check(2, never);
+  await self.stop();
+  open = [];
+  write(`${DEAD}.handed`, file(`${process.pid}.handed`));   // as if that process had ended
+  const next = await start(broker);
+  assert.equal(next.me, me);
+  assert.match(await next.inbox.check(1, never), /#1 [^\n]*shown again/);
+  assert.equal(file(`${DEAD}.handed`), "1|peer0002|2", "the rest is for a server of the other one");
+  write(`${DEAD}.handed`, "");
+});
+
 test("an identity that changes during a check gets its own mail", async () => {
   const { broker, inbox, self, me } = await start();
   broker.message(me);
