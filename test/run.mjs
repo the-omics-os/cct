@@ -62,7 +62,7 @@ async function environment(group, range) {
   const home = join(work, String(++count)), own = String(await port(range));
   mkdirSync(join(home, ".cct"), { recursive: true, mode: 0o700 });
   const env = { HOME: home, CCT_DIR: join(home, ".cct"), CCT_PORT: own, CCT_TEST_PORT: own, CCT_OS_TEST_PORT: own };
-  for (const name of ["PATH", "TMPDIR", "LANG", "TERM", "USER", ...OS_HOST]) if (process.env[name]) env[name] = process.env[name];
+  for (const name of ["PATH", "TMPDIR", "LANG", "TERM", "USER", "CI", ...OS_HOST]) if (process.env[name]) env[name] = process.env[name];
   if (range) env.CCT_TEST_PORT_RANGE = range.join("-");
   if (group === "os-host") env.HOME = process.env.HOME;   // Needs the npm cache; these tests make a HOME of their own for os.
   return env;
@@ -137,7 +137,9 @@ async function runGroup(group, jobs) {
 async function main(names) {
   if (!names.length) throw new Error(`usage: node test/run.mjs fast | all | <group or file>...\ngroups: ${Object.keys(GROUPS).join(" ")}`);
   const plan = [];
-  const add = (group, files, extra = {}) => plan.push([group, files.flatMap(jobsOf).map((job) => ({ ...job, ...extra }))]);
+  // "fast e2e" names many files twice; each job runs once.
+  const planned = new Set(), fresh = (job) => { const key = JSON.stringify(job); return !planned.has(key) && planned.add(key); };
+  const add = (group, files, extra = {}) => plan.push([group, files.flatMap(jobsOf).map((job) => ({ ...job, ...extra })).filter(fresh)]);
   for (const name of names.flatMap((word) => word === "all" ? Object.keys(GROUPS).filter((group) => group !== "os-host") : [word])) {
     if (name === "fast") {
       plan.push(["typecheck", [{ file: "typecheck", args: [], env: {} }]]);

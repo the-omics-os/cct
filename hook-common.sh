@@ -63,10 +63,15 @@ old() { # old <pidmap files>: news() for a session of 0.2.x
 
 esc() { V="${1//\\/\\\\}"; V="${V//\"/\\\"}"; V="${V//[[:cntrl:]]/ }"; }   # V = the text for a JSON string
 up() { p=$(ps -o ppid= -p "$p" 2>/dev/null); p=${p//[[:space:]]/}; [ -n "$p" ] && [ "$p" -gt 1 ]; }
+prog() { # prog <pid>: C = its program name. Node 24 on Linux calls every process MainThread, then the first word of the command counts.
+  C=$(ps -o comm= -p "$1" 2>/dev/null)
+  case "$C" in *MainThread) C=$(ps -ww -o args= -p "$1" 2>/dev/null); C="${C%% *}" ;; esac
+  C="${C##*/}"
+}
 host() { # host <name>: H = the nearest ancestor with that program name. Starts ps, so not for the busy hook.
-  local c; p=$PPID; H=""
+  p=$PPID; H=""
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    c=$(ps -o comm= -p "$p" 2>/dev/null); [ "${c##*/}" = "$1" ] && { H=$p; return 0; }
+    prog "$p"; [ "$C" = "$1" ] && { H=$p; return 0; }
     up || return 1
   done
   return 1

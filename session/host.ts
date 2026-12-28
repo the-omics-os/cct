@@ -11,6 +11,9 @@ export interface Ancestor { pid: number; name: string; tty: string }
 const ps = (pid: number, fields: string[], env = process.env): string =>
   spawnSync("ps", ["-ww", ...fields.flatMap((field) => ["-o", `${field}=`]), "-p", String(pid)], { encoding: "utf8", env }).stdout?.trim() ?? "";
 
+/** Node 24 on Linux calls every process MainThread. Then the first word of the command counts. */
+const program = (pid: number, comm: string): string => (comm.endsWith("MainThread") ? commandLine(pid).split(/\s/, 1)[0] : comm);
+
 /** The processes above this one, nearest first. */
 export function ancestors(): Ancestor[] {
   const found: Ancestor[] = [];
@@ -18,7 +21,7 @@ export function ancestors(): Ancestor[] {
     // `comm` comes last: anywhere else macOS cuts it after 16 characters.
     const match = /^(\d+)\s+(\S+)\s+(.+)$/.exec(ps(pid, ["ppid", "tty", "comm"]));
     if (!match) break;
-    found.push({ pid, tty: match[2], name: basename(match[3]) });
+    found.push({ pid, tty: match[2], name: basename(program(pid, match[3])) });
     pid = Number(match[1]);
   }
   return found;
@@ -46,7 +49,7 @@ export function isOneShot(command: string): boolean {
 
 export const commandLine = (pid: number): string => ps(pid, ["command"]);
 /** Path of the program, or only its name. */
-export const programPath = (pid: number): string => ps(pid, ["comm"]);
+export const programPath = (pid: number): string => program(pid, ps(pid, ["comm"]));
 
 /** The folder that a process runs in, undefined if the system does not tell. */
 export function folderOf(pid: number): string | undefined {

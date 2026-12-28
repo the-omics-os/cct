@@ -65,8 +65,8 @@ else
   p=$PPID; K=""
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     pick "$S/$p".*.state && { K="$S/$p"; break; }
-    c=$(ps -o comm= -p "$p" 2>/dev/null)
-    [ "${c##*/}" = codex ] && [ -n "$CODEX_THREAD_ID" ] && pick "$S/$CODEX_THREAD_ID".*.state && { K="$S/$CODEX_THREAD_ID"; break; }
+    prog "$p"
+    [ "$C" = codex ] && [ -n "$CODEX_THREAD_ID" ] && pick "$S/$CODEX_THREAD_ID".*.state && { K="$S/$CODEX_THREAD_ID"; break; }
     up || break
   done
   [ -n "$K" ] || { say 'CCT: this shell belongs to no CCT session. Call cct with action "status", then try again.'; exit 1; }

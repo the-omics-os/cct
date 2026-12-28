@@ -1,4 +1,5 @@
-// The tool hooks run before every tool call: median under 10 ms, start of bash included, whatever the size of the call.
+// The tool hooks run before every tool call: median under 10 ms (GitHub: 20 ms), start of bash included, whatever
+// the size of the call.
 // Each measured run first has to do its job. On a busy computer the numbers say nothing, then the file is skipped.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -13,6 +14,8 @@ for (let i = 1; i <= 40; i++) new SessionFiles(dir, "claude", 4_000_000 + i).pub
 for (const one of [files, chat]) one.publish();
 
 const RUNS = 60;
+// The shared computers of GitHub need several times as long as a normal one.
+const LIMIT = process.env.CI ? 20 : 10;
 /** Median in ms of a program, and how often it printed something. */
 function measure(argv: string[], input = "", more: Record<string, string> = {}, before = (_i: number) => {}): { ms: number; spoke: number } {
   const times: number[] = [];
@@ -43,7 +46,7 @@ for (const [name, speaks, run] of cases) {
   const { ms, spoke } = run(), empty = base();
   check(`${name}: speaks ${speaks} of ${RUNS} times`, spoke === speaks, `${spoke}`);
   const text = `${name}: median ${ms.toFixed(1)} ms, an empty bash ${empty.toFixed(1)} ms`;
-  if (ms >= 10 && empty > 4) skip(text, "the computer is busy");
-  else check(text, ms < 10);
+  if (ms >= LIMIT && empty > 4) skip(text, "the computer is busy");
+  else check(text, ms < LIMIT);
 }
 finish();

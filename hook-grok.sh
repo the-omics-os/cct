@@ -16,6 +16,7 @@ for _ in 1 2 3 4; do                                           # the runner can 
   set -- "$_CCT/pidmaps/grok_${p}_"*
   if [ -f "$1" ]; then old "$@" && NEW=1; break; fi
   set -- $(ps -o ppid= -o comm= -p "$p" 2>/dev/null)           # stops at grok itself: what is above belongs to somebody else
+  case "$2" in *MainThread) prog "$p"; set -- "$1" "$C" ;; esac
   if [ "${2##*/}" = grok ] || [ "${1:-0}" -le 1 ]; then break; fi; p=$1
 done
 if [ -n "$HAVE" ]; then
