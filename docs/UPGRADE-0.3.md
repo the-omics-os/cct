@@ -132,10 +132,11 @@ versions need it. If you used `cct install --project`, run `cct uninstall --proj
 `~/.cct/install.json` lists the settings files of these folders under `stop_in`.
 
 ```bash
-cct uninstall && cct kill && npm install -g @omicsos/cct@0.2.10 && cct install && cct start
+cct uninstall && cct kill && npm install -g https://github.com/the-omics-os/cct/releases/download/v0.2.10/omicsos-cct-0.2.10.tgz && cct install && cct start
 ```
 
-The order matters: 0.2.10 does not know the new hooks, so 0.3.0 has to remove them.
+The order matters: 0.2.10 does not know the new hooks, so 0.3.0 has to remove them. It comes from its GitHub release, because it was
+never on npm.
 
 - **LAN broker**, on its machine: run `cct config set token <token>` first, and end the line with
   `cct lan-start --token <token>` in place of `cct start`. 0.2.10 does not read the stored LAN setting.
