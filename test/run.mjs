@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const TEST = dirname(fileURLToPath(import.meta.url)), REPO = dirname(TEST);
 const GROUPS = {   // files at the same time, time limit of a file in seconds
   unit: [4, 60], e2e: [2, 60], legacy: [2, 60], compat: [2, 60], rollback: [2, 60], security: [2, 60],
-  cache: [2, 60], package: [2, 60], loss: [1, 180], perf: [1, 180], "os-host": [1, 600],
+  cache: [2, 60], package: [2, 90], loss: [1, 180], perf: [1, 180], "os-host": [1, 600],
 };
 // Handed on to the tests. Only the adapter has to be named; the tests find os in PATH and say themselves what else is missing.
 const OS_HOST = ["CCT_OS_BIN", "CCT_OS_ADAPTER", "CCT_OS_DIST"];

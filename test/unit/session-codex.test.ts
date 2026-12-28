@@ -336,7 +336,8 @@ test("codex queue hangs: ended after 30 s, or at the end of the session", async 
   await second();
   await until("runs", running);
   await self.onStop!({} as any);
-  assert.deepEqual([running(), bell()], [false, "none"]);
+  assert.equal(bell(), "none");
+  await until("ended", () => !running());   // It was told to end; the system may need a moment.
 });
 
 test("two servers of one chat ring once, also if the turn starts before the program has ended", async () => {

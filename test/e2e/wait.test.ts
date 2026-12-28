@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, copyFileSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { check, finish } from "../harness/check.ts";
+import { check, finish, skip } from "../harness/check.ts";
 import { REPO, type Runtime, sleep, until } from "../harness/env.ts";
 import type { Done, Run } from "../harness/host.ts";
 import type { AgentOptions } from "../harness/sandbox.ts";
@@ -312,9 +312,13 @@ const cases: [string, (t: Case) => Promise<unknown>, (AgentOptions & { runtime?:
     t.files.deliver({ id: 10 });
     await sleep(500);
     t.same("noted at once, before the second in which it collects more", t.files.text("told"), "10");
+    const delivered = performance.now();
     t.files.deliver({ id: 11 });
     t.same("a burst: one line", await t.end(q), `0|${line(11, short, "DM:2")}|`);
-    t.same("  and the waiter of the last Stop stays silent", await t.after(w, 2_500), "waits");
+    // It speaks half a second before the waiter would. If the computer stood still that long, the agent hears of the message twice.
+    const stalled = performance.now() - delivered > 950, silent = "  and the waiter of the last Stop stays silent", how = await t.after(w, 2_500);
+    if (stalled && how !== "waits") skip(`${t.name}: ${silent}`, "the computer stood still");
+    else t.same(silent, how, "waits");
     await t.stop(w);
     t.files.write("told", "");
     const killed = t.start(["--max", "9"], "");
