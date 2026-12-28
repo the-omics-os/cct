@@ -26,8 +26,8 @@ export class SessionFiles {
   }
 
   path(name: string): string { return join(this.folder, `${this.key}.${name}`); }
-  /** The content without the final newline, undefined without a file. */
-  text(name: string): string | undefined { try { return readFileSync(this.path(name), "utf8").replace(/\n$/, ""); } catch { return undefined; } }
+  /** The first line, undefined without a file. After it can stand the rest of a longer old note. */
+  text(name: string): string | undefined { try { return readFileSync(this.path(name), "utf8").split("\n", 1)[0]; } catch { return undefined; } }
   mode(name: string): string { return (statSync(this.path(name)).mode & 0o777).toString(8); }
   write(name: string, text: string): void { writeFileSync(this.path(name), text, { mode: 0o600 }); }
   get fifos(): string[] { return readdirSync(this.folder).filter((name) => name.startsWith(`${this.key}.`) && name.endsWith(".fifo")); }

@@ -212,7 +212,8 @@ try {
   rmSync(join(dir, "config.json"), { force: true });
   const old = join(work, "v0210");
   mkdirSync(old);
-  execFileSync("tar", ["-x", "-C", old], { input: execFileSync("git", ["-C", REPO, "archive", "d667e27", "broker.ts", "shared", "package.json"], { maxBuffer: 2 ** 26 }) });
+  execFileSync("git", ["-C", REPO, "archive", "-o", `${old}.tar`, "d667e27", "broker.ts", "shared", "package.json"]);
+  execFileSync("tar", ["-xf", `${old}.tar`, "-C", old]);   // Not through a pipe: the tar of macOS stops reading at the end mark.
   copyFileSync(join(old, "broker.ts"), join(repo, "broker.ts"));
   run("start");
   const registered = await fetch(`http://127.0.0.1:${port}/register`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" },

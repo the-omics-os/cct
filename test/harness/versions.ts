@@ -13,7 +13,11 @@ export function exportRef(ref: string): string {
   const cache = realpathSync(tmpdir()), dir = join(cache, `cct-ref-${sha.slice(0, 12)}`);
   if (existsSync(dir)) return dir;
   const fresh = mkdtempSync(`${dir}.`);
-  execFileSync("tar", ["-x", "-C", fresh], { input: git("archive", "--format=tar", sha) });
+  // Through a file: the tar of macOS stops reading at the end mark, and the rest of the input would be an error.
+  const archive = `${fresh}.tar`;
+  git("archive", "--format=tar", "-o", archive, sha);
+  execFileSync("tar", ["-xf", archive, "-C", fresh]);
+  rmSync(archive);
   symlinkSync(realpathSync(join(REPO, "node_modules")), join(fresh, "node_modules"));
   try { renameSync(fresh, dir); } catch { rmSync(fresh, { recursive: true, force: true }); }   // Another test was faster.
   return dir;
