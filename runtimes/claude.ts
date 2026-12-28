@@ -2,7 +2,7 @@
 import { basename, join } from "node:path";
 import { SESSIONS_DIR } from "../shared/constants.ts";
 import { claudeWakeInstalled } from "../shared/hook-table.ts";
-import { changedAt, read } from "../session/files.ts";
+import { changedAt, note } from "../session/files.ts";
 import { commandLine, hasTerminal, isOneShot } from "../session/host.ts";
 import { HEAD, REFUSED_ONCE, WOKEN } from "../session/texts.ts";
 import type { Chat, HostProcess, Runtime, Wake } from "./types.ts";
@@ -39,7 +39,7 @@ export function claude(host: HostProcess): Runtime {
   let noted = false, told: Chat | undefined;
 
   function chat(): Chat | null {
-    const [id, source] = changedAt(file("session")) > host.startedAt ? read(file("session")).split("|") : [""];
+    const [id, source] = changedAt(file("session")) > host.startedAt ? note(file("session")).split("|") : [""];
     if (id) told = { id, cleared: source === "clear" };
     // The hook empties the file before it writes, and on a full disk it stays empty. The environment may name another session.
     if (told) return told;
@@ -48,7 +48,7 @@ export function claude(host: HostProcess): Runtime {
     return { id: env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "", cleared: false };
   }
   function wake(): Wake {
-    if (off || read(file("hold")) === "esc") return "-";
+    if (off || note(file("hold")) === "esc") return "-";
     return waited() ? "1" : "0";
   }
 

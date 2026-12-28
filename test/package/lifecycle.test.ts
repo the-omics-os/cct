@@ -194,8 +194,12 @@ try {
   const seen = JSON.parse(readFileSync(join(dir, "stub-env.json"), "utf8"));
   check("ten sessions at once leave one broker, also after kill", s.status === 0 && listeners().length === 1, s.stderr);
   check("a session passes on only CCT_DIR and CCT_PORT", Object.keys(seen).sort().join() === "CCT_DIR,CCT_PORT", JSON.stringify(seen));
-  process.kill(listeners()[0], "SIGKILL");
-  await until("the port is free", () => !listeners().length);
+  // Of ten sessions some still start their broker, which would have ended by itself, and now finds a free port.
+  await until("the port is free", () => {
+    const found = listeners();
+    for (const pid of found) try { process.kill(pid, "SIGKILL"); } catch { /* It has ended. */ }
+    return !found.length;
+  });
   s = session("console.log(await b.reviveBroker());");
   check("a running session starts the broker again after it died", s.stdout.trim() === "true" && listeners().length === 1, s.stdout + s.stderr);
   run("kill");

@@ -25,7 +25,9 @@ num() { get "$1"; case "$G" in ''|*[!0-9]*) G=0 ;; esac; }
 clear() { [ -s "$1" ] && { : > "$1"; } 2>/dev/null; }
 # After a failed write (full disk) nothing may be announced. Bash 3.2 keeps the unwritten text and would print it later,
 # so the output is closed first and `echo` empties that buffer.
-put() { { printf '%s\n' "$2" > "$1"; } 2>/dev/null || { exec >/dev/null; echo; }; }
+# Written over the old text and not into an emptied file: a waiter that looks in that moment would take "nothing noted" for an answer and
+# announce a message twice. What is left of a longer old text stands after the newline, and only the first line counts.
+put() { { printf '%s\n' "$2" 1<> "$1"; } 2>/dev/null || { exec >/dev/null; echo; }; }
 tell() { put "$K.told" "$1"; get "$K.told"; [ "$G" = "$1" ]; }             # what cannot be noted is not announced: it would come at every call
 
 pick() { # pick <files>: reads the newest state file whose server lives

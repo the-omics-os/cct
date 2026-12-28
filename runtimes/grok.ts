@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SESSIONS_DIR } from "../shared/constants.ts";
 import { HOOK_LINK, PKG_ROOT } from "../shared/paths.ts";
-import { changedAt, read } from "../session/files.ts";
+import { changedAt, note } from "../session/files.ts";
 import { alive, commandLine, isOneShot } from "../session/host.ts";
 import { HEAD } from "../session/texts.ts";
 import type { HostProcess, Runtime, Wake } from "./types.ts";
@@ -23,7 +23,7 @@ export function grok(host: HostProcess): Runtime {
 
   function wake(): Wake {
     if (off) return "-";
-    const pid = changedAt(waiter) > host.startedAt ? Number(read(waiter)) : 0;
+    const pid = changedAt(waiter) > host.startedAt ? Number(note(waiter)) : 0;
     return pid && alive(pid) ? "1" : "0";
   }
 

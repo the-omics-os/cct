@@ -320,7 +320,7 @@ test("codex queue fails or is missing: taken back, once for each message, and wa
 
 test("codex queue hangs: ended after 30 s, or at the end of the session", async () => {
   program(`echo $$ > "${dir}/pid"; exec sleep 60`);
-  const running = () => { try { process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), 0); return true; } catch { return false; } };
+  const running = () => { try { const pid = Number(readFileSync(join(dir, "pid"), "utf8")); return pid > 0 && process.kill(pid, 0); } catch { return false; } };
   const self = ready();
   clock();
   state(self, 5);

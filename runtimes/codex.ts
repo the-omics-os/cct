@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { SESSIONS_DIR } from "../shared/constants.ts";
 import { PKG_ROOT } from "../shared/paths.ts";
-import { changedAt, otherStates, put, read, remove } from "../session/files.ts";
+import { changedAt, note, otherStates, put, read, remove } from "../session/files.ts";
 import { alive, commandLine, folderOf, programPath } from "../session/host.ts";
 import { HEAD, REFUSED_ONCE, WOKEN } from "../session/texts.ts";
 import type { HostProcess, Runtime, Wake } from "./types.ts";
@@ -72,7 +72,7 @@ export class ChatFinder {
     if (this.chat && this.served(this.chat, true)) this.chat = null;
     const at = changedAt(this.marker);
     if (at <= this.seen) return;
-    const [text, source] = read(this.marker).split("|"), chat = idOf(text);
+    const [text, source] = note(this.marker).split("|"), chat = idOf(text);
     // A guess gives way to a new prompt only. If it did to a chat that was given back, two servers could swap chats for ever.
     if (!chat || this.chat && source === "back") return;
     this.seen = at;
@@ -109,7 +109,7 @@ class Doorbell {
   turn(chat: string): string {
     const path = file(chat, "turn"), at = changedAt(path);
     if (at < this.host.startedAt) return "";
-    const turn = read(path);
+    const turn = note(path);
     return turn === "busy" && Date.now() - at > BUSY_MS ? "" : turn;
   }
 
@@ -127,11 +127,11 @@ class Doorbell {
   }
   private due(): boolean {
     const { chat, wakeId } = this.latest;
-    return wakeId > 0 && wakeId !== this.failedFor && wakeId > (Number(read(file(chat, "told"))) || 0) && !["busy", "held"].includes(this.turn(chat));
+    return wakeId > 0 && wakeId !== this.failedFor && wakeId > (Number(note(file(chat, "told"))) || 0) && !["busy", "held"].includes(this.turn(chat));
   }
 
   private async ring({ chat, wakeId, blockId }: typeof this.latest): Promise<void> {
-    const bell = file(chat, "bell"), told = file(chat, "told"), before = read(told), now = String(Math.max(blockId, Number(before) || 0));
+    const bell = file(chat, "bell"), told = file(chat, "told"), before = note(told), now = String(Math.max(blockId, Number(before) || 0));
     // Only one that is there: another server of this chat may create it in this very moment.
     const rung = changedAt(bell);
     if (rung && Date.now() - rung > BELL_MS) remove(bell);
@@ -145,7 +145,7 @@ class Doorbell {
       return;
     }
     this.failedFor = wakeId;
-    if (read(told) === now) put(told, before || "0");
+    if (note(told) === now) put(told, before || "0");
     remove(bell);
   }
   private queue(chat: string, id: number): Promise<boolean> {

@@ -28,6 +28,7 @@ export function ancestors(): Ancestor[] {
 }
 
 export function alive(pid: number): boolean {
+  if (!(pid > 0)) return false;   // 0 would mean the own process group
   try {
     process.kill(pid, 0);
     return true;

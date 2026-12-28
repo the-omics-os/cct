@@ -19,6 +19,8 @@ const LABEL_MAX = 5;
 export const read = (path: string): string => {
   try { return readFileSync(path, "utf8").trim(); } catch { return ""; }
 };
+/** What a hook noted: the first line. After it can stand the rest of a longer old text, see put() in hook-common.sh. */
+export const note = (path: string): string => read(path).split("\n", 1)[0].trim();
 /** Time of the last change, 0 without the file. */
 export const changedAt = (path: string): number => {
   try { return statSync(path).mtimeMs; } catch { return 0; }
@@ -92,7 +94,7 @@ export class SessionFiles {
   /** Highest message ID that a hook, a waiter or a doorbell has announced. */
   toldId(): number {
     const path = this.told();
-    return path ? Number(read(path)) || 0 : 0;
+    return path ? Number(note(path)) || 0 : 0;
   }
   /** Older messages are unread again, and nobody would announce them. */
   forgetTold(): void {

@@ -84,7 +84,7 @@ check("after a compaction, or when the test says so, a line may come again", !bo
 put("many");
 await a.prompt("work");
 await a.stop();
-// The rule gives a waiter one tick and 2 s to leave.
+await sleep(2_500);   // The rule gives a waiter one tick and 2 s to leave.
 await until("the violation", () => box.violations.some((text) => /2 live waiters/.test(text)), 10_000).catch(() => {});
 check("two live waiters are a violation", broken(/2 live waiters/));
 rmSync(join(box.dir, "many"));

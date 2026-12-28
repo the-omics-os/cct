@@ -27,7 +27,8 @@ export class Host {
   private constructor(private wrapper: ChildProcess, private socket: net.Socket, first: (host: Host, message: any) => void) {
     this.gone = new Promise((ok) => socket.on("close", () => { this.alive = false; ok(); }));
     socket.on("error", () => {});
-    readline.createInterface({ input: socket }).on("line", (line) => {
+    // The interface passes the errors of its input on: a host that is killed resets the connection.
+    readline.createInterface({ input: socket }).on("error", () => {}).on("line", (line) => {
       const message = JSON.parse(line);
       const entry = this.waiting.get(message.id);
       if (message.kind === "hello") first(this, message);

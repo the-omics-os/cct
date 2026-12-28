@@ -165,8 +165,12 @@ try {
   let s = session("await Promise.all(Array.from({ length: 10 }, () => b.ensureBroker()));", { CCT_TOKEN: "leftover", CCT_HOST: "0.0.0.0" });
   check("ten sessions at once leave one broker, also after kill", s.status === 0 && listeners().length === 1 && (await health()).auth === "strict", s.stderr);
   // Several processes, each of which starts one if it finds none.
-  process.kill(listeners()[0], "SIGKILL");
-  await until("the port is free", () => !listeners().length);
+  // Of ten sessions some still start their broker, which would have ended by itself, and now finds a free port.
+  await until("the port is free", () => {
+    const found = listeners();
+    for (const pid of found) try { process.kill(pid, "SIGKILL"); } catch { /* It has ended. */ }
+    return !found.length;
+  });
   const revivers = Array.from({ length: 3 }, () => spawn(process.execPath,
     ["--import", LOADER, "--input-type=module", "-e", `import * as b from ${JSON.stringify(join(repo, "shared/ensure-broker.ts"))};\nconsole.log(await b.reviveBroker());`],
     { cwd: repo, env: b.env, stdio: ["ignore", "pipe", "inherit"] }));
