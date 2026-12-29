@@ -1,12 +1,12 @@
 # CCT for os on WSL2
 
-Install from a reviewed CCT npm tarball without a source checkout. Target:
+Install a released CCT package without a source checkout. 0.3.0 has not been
+tried on WSL2; report what fails. Target:
 Windows 11, WSL2 Ubuntu, **Node.js 22.19.0 or newer**, and all working files on
 the WSL Linux filesystem (for example `$HOME/companions`, not `/mnt/c`).
 
-Use the reviewed `omicsos-cct-0.2.5.tgz` release asset, verified against its
-published sha256, not an assumption about npm `latest`. Runtime dependencies are pinned to
-SDK 1.30.1 and tsx 4.23.15.
+Install an exact version, not whatever npm calls `latest`. Runtime dependencies
+are pinned to SDK 1.30.1 and tsx 4.23.15.
 
 ## Install the supported adapter
 
@@ -17,7 +17,7 @@ CLI flags or project settings is not supported by this initial wrapper.
 
 ```bash
 node --version                 # must be v22.19.0 or newer
-mkdir -p "$HOME/companions/cct" "$HOME/companions/os-mcp-adapter"
+mkdir -p "$HOME/companions/os-mcp-adapter"
 npm install --prefix "$HOME/companions/os-mcp-adapter" --save-exact pi-mcp-adapter@2.33.0
 ```
 
@@ -36,10 +36,8 @@ package; the explicit settings entry is what enables the factory.
 
 ## Install CCT
 
-Copy the reviewed `omicsos-cct-0.2.5.tgz` into `$HOME/companions/cct/` within WSL:
-
 ```bash
-npm install --global "$HOME/companions/cct/omicsos-cct-0.2.5.tgz"
+npm install --global @omicsos/cct@0.3.0
 
 # Use the same directories/config mode for both installer and os host.
 export OS_CODING_AGENT_DIR="$HOME/.os/agent"
@@ -53,13 +51,13 @@ cct install --os
 ```
 
 The os host must retain this environment when it starts. The installer prints
-resolved settings, MCP config, cache/onboarding and wrapper state paths and
+resolved settings, MCP config and wrapper state paths and
 refuses writes under `.pi`. Confirm paths match the intended profile. Keep
 package artifacts, npm cache, CCT state and project checkouts on the Linux
 filesystem, not `/mnt/c`.
 
-The installer configures the compact CCT server (`keep-alive`, `directTools`,
-no prefix, `CCT_RUNTIME=os`, `CCT_TOOL_SURFACE=compact`, `CCT_OS_INBOX_BODY=1`).
+The installer configures the CCT server with its two os tools (`keep-alive`,
+`directTools`, no prefix, `CCT_RUNTIME=os`, `CCT_OS_INBOX_BODY=1`).
 It puts the body extension first and replaces the explicit adapter at its slot
 with CCT's shipped outgoing wrapper. Per-profile `cct-adapter.json` beside
 settings records the exact original entry and factory; it is outside
@@ -80,12 +78,13 @@ os
 ```
 
 In the new session call `cct` with `action: status`. Active CCT tools should be
-exactly `cct_check_messages` and `cct`, with a registered os peer. Eligible chat
-DM bodies arrive automatically; pool messages and recovery retain the check.
+exactly `cct_check_messages` and `cct`, with a registered os peer. Message
+bodies arrive automatically; notices and recovery use the check.
 Send cards confirm broker send status, not recipient reading or task completion.
 
 No remote broker, shared token or cross-machine service is part of this setup.
 The local broker binds to `127.0.0.1` and stores its database under `~/.cct/`.
+`cct doctor` checks the installation.
 
 ## Uninstall
 

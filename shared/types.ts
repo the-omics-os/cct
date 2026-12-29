@@ -81,6 +81,12 @@ export interface RegisterResponse {
   id: string;
   secret: string;
   name: string;
+  // Absent on brokers older than 0.3.0.
+  resumed?: boolean;
+  /** The last earlier connection of this peer came from a client older than 0.3.0. */
+  was_old?: true;
+  broker_version?: string;
+  protocol?: number;
 }
 
 export interface HeartbeatRequest {
@@ -136,6 +142,8 @@ export interface PoolCreateRequest {
 export interface PoolCreateResponse {
   pool_id: string;
   name: string;
+  /** ID of the ended pool that had this name before. */
+  replaced?: string;
 }
 
 export interface PoolJoinRequest {
@@ -249,6 +257,8 @@ export interface MessageReadRequest {
   peer_id: string;
   peer_secret: string;
   message_ids: number[];
+  /** Also marks this peer's unread broadcasts of these pools, up to `last_id`. */
+  aside?: { pool_id: string; last_id: number }[];
 }
 
 export interface UnreadCountRequest {
@@ -401,4 +411,293 @@ export interface HealthResponse {
   status: "ok";
   peers: number;
   pools: number;
+  // Absent on brokers older than 0.3.0.
+  service?: "cct-broker";
+  version?: string;
+  protocol?: number;
+  pid?: number;
+  schema?: number;
+  auth?: "open" | "strict" | "lan";
+}
+
+// --- Protocol 2 (0.3.0) ---
+// The types above stay as long as clients and brokers of 0.2.x are supported.
+
+export type Urgency = "now" | "next";
+
+/** Tests match these codes, not the texts. */
+export type ErrorCode =
+  | "peer_not_found" | "bad_secret" | "peer_ambiguous" | "key_in_use" | "key_reused" | "bad_request" | "too_many_waits"
+  | "origin" | "proxy" | "host" | "unauthorized" | "not_found" | "gone" | "content_type" | "too_large" | "bad_json" | "internal"
+  | "bad_pool_name" | "pool_exists" | "pool_not_found" | "pool_ended" | "not_a_member" | "target_not_a_member" | "removed"
+  | "creator_only" | "urgency_required" | "bad_reply_to" | "reply_no_target" | "to_self" | "empty" | "bad_task"
+  | "too_many_claims" | "not_owner" | "not_claimed";
+
+export interface ErrorDetails {
+  /** `peer_not_found`, `peer_ambiguous`: at most five, newest first. */
+  candidates?: PeerRef[];
+  /** `key_in_use`: the owner of the key. */
+  id?: string;
+  name?: string;
+}
+
+/** Every answer of the broker. `code` is missing where a broker of 0.2.x sent an error without a known meaning. */
+export type Answer<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; code?: ErrorCode; details?: ErrorDetails };
+
+/** `peer_id: "cli"` is the command line. It needs a valid token and no secret. */
+export interface Caller {
+  peer_id: string;
+  peer_secret?: string;
+}
+
+export interface PeerRef {
+  id: string;
+  name: string;
+  runtime: string;
+  state: "online" | "offline";
+  last_seen: string;
+  /** Can this agent be started while it is idle? null: online, but all its connections are older than 0.3.0. */
+  waker: boolean | null;
+}
+
+export interface PeerEntry extends PeerRef {
+  cwd: string;
+  git_branch: string | null;
+  summary: string;
+  pools: string[];
+}
+
+export interface MemberRef extends PeerRef {
+  role: "creator" | "member";
+}
+
+export interface InboxMessage {
+  message_id: number;
+  pool_id: string | null;
+  pool_name: string | null;
+  from_id: string;
+  /** Name at sending time; null if unknown. */
+  from_name: string | null;
+  from_cwd: string | null;
+  from_branch: string | null;
+  body: string;
+  created_at: string;
+  msg_type: string;
+  /** Recipient of a direct or directed message. Messages from before 0.3.0 have none. */
+  to_id: string | null;
+  to_you: boolean;
+  reply_to: number | null;
+  /** null: a notice, or the sender is older than 0.3.0. */
+  urgency: Urgency | null;
+}
+
+export interface WaitRequest extends Caller {
+  pid: number;
+  pid_start: string;
+  cursor?: string;
+  timeout_ms?: number;
+  wakes?: boolean;
+  exclude_ids?: number[];
+}
+
+export type WaitItem = Pick<InboxMessage, "message_id" | "pool_id" | "from_id" | "to_id" | "msg_type" | "urgency" | "to_you">;
+
+export interface WaitResponse {
+  changed: boolean;
+  cursor: string;
+  /** Number of open pools of this peer. */
+  pools: number;
+  unread: UnreadCountResponse;
+  notices: number;
+  items: WaitItem[];
+}
+
+export interface SetAside {
+  pool_id: string;
+  pool_name: string | null;
+  count: number;
+  first_id: number;
+  last_id: number;
+}
+
+export interface InboxResponse {
+  messages: InboxMessage[];
+  waiting: number;
+  set_aside: SetAside[];
+}
+
+export interface SendRequest extends Caller {
+  /** Always present: that tells this call from the one of 0.2.x. "" means the sender of `reply_to`. */
+  to: string;
+  body: string;
+  reply_to?: number;
+  urgency?: Urgency;
+  client_key?: string;
+}
+
+export interface SendResponse {
+  message_id: number;
+  pool: { id: string; name: string } | null;
+  urgency: Urgency | null;
+  recipients: PeerRef[];
+  duplicate?: true;
+}
+
+export interface Claim {
+  task: string;
+  owner_id: string;
+  owner_name: string | null;
+  claimed_at: string;
+  done_at: string | null;
+}
+
+export interface Context {
+  pool_id: string;
+  name: string;
+  purpose: string;
+  members: MemberRef[];
+  claims: Claim[];
+  total: number;
+  /** The last broadcasts, ten at most, oldest first. */
+  recent: InboxMessage[];
+}
+
+export interface InviteTarget {
+  query: string;
+  id?: string;
+  name?: string;
+  result: "added" | "already" | "not_found" | "ambiguous";
+  state?: "online" | "offline";
+  last_seen?: string;
+}
+
+export interface InviteResponse {
+  members: number;
+  targets: InviteTarget[];
+}
+
+/** Answer of leave, remove and close. `members` was counted before the call. */
+export interface LeaveResponse {
+  freed_claims: string[];
+  members: number;
+}
+
+export interface ClaimResponse extends Claim {
+  claimed: boolean;
+  new: boolean;
+  owner_state: "online" | "offline";
+  /** null: the owner no longer exists. */
+  owner_last_seen: string | null;
+  takeover_allowed: boolean;
+  others: Pick<Claim, "task" | "owner_id" | "owner_name">[];
+}
+
+export interface PoolHistory {
+  messages: InboxMessage[];
+  total: number;
+}
+
+export interface MessageHistory {
+  /** With the whole body; the reader applies the offset. */
+  message: InboxMessage;
+  recipients: { id: string; name: string | null; read_at: string | null; state: "online" | "offline"; last_seen: string }[];
+}
+
+export interface PoolEntry {
+  id: string;
+  name: string;
+  purpose: string;
+  created_by: string;
+  created_at: string;
+  last_message_at: string | null;
+  members: MemberRef[];
+  my_claims: string[];
+}
+
+export interface StatusResponse extends HealthResponse {
+  started_at: string;
+  migrated_at: string | null;
+  db_bytes: number;
+  backups: string[];
+  waits: number;
+  sessions: {
+    id: string;
+    name: string;
+    runtime: string;
+    cwd: string;
+    pid: number;
+    /** null: older than 0.3.0. */
+    client_version: string | null;
+    waker: boolean | null;
+    connections: number;
+  }[];
+  last_error: string | null;
+}
+
+export interface Service {
+  id: string;
+  name: string;
+  type: string;
+  url: string | null;
+  status: string;
+  metadata: string;
+  registered_by: string | null;
+  registered_at: string;
+  last_health: string;
+}
+
+type PoolCall = Caller & { pool_name: string };
+
+/** GET path: data of the answer. */
+export interface GetEndpoints {
+  "/health": HealthResponse;
+  "/status": StatusResponse;
+  "/services": Service[];
+}
+
+/** POST path: [request, data of the answer]. */
+export interface PostEndpoints {
+  "/register": [RegisterRequest, RegisterResponse];
+  "/peer/rekey": [Caller & { session_key: string }, { id: string; name: string; added: boolean }];
+  "/heartbeat": [HeartbeatRequest, { acknowledged: boolean }];
+  "/unregister": [UnregisterRequest, { unregistered: boolean; connections_remaining: number }];
+  "/set-summary": [SetSummaryRequest, { updated: boolean }];
+  "/peer/list": [Caller, { peers: PeerEntry[] }];
+  "/message/wait": [WaitRequest, WaitResponse];
+  "/message/inbox": [Caller & { exclude_ids?: number[]; limit?: number; max_bytes?: number }, InboxResponse];
+  "/message/read": [MessageReadRequest, { marked_read: number }];
+  "/message/send": [SendRequest, SendResponse];
+  "/message/history": [{ pool_name?: string; before_id?: number; limit?: number }, InboxMessage[]];
+  "/pool/create": [Caller & { name: string; purpose?: string }, PoolCreateResponse];
+  "/pool/join": [PoolCall, Context & { already: boolean }];
+  "/pool/context": [PoolCall, Context];
+  "/pool/invite": [PoolCall & { peers: string[] }, InviteResponse];
+  "/pool/leave": [PoolCall, LeaveResponse];
+  "/pool/remove": [PoolCall & { peer: string; reason?: string }, LeaveResponse & { peer: { id: string; name: string } }];
+  "/pool/close": [PoolCall & { reason?: string }, LeaveResponse];
+  "/pool/claim": [PoolCall & { task: string; takeover?: boolean }, ClaimResponse];
+  "/pool/unclaim": [PoolCall & { task: string; done?: boolean }, { task: string; done: boolean }];
+  "/pool/history": [
+    Caller & ({ pool_name: string; before?: number } | { message_id: number; offset?: number } | {}),
+    PoolHistory | MessageHistory | { messages: InboxMessage[] },
+  ];
+  "/pool/info": [Caller & { scope?: "mine" | "all" }, { pools: PoolEntry[] }];
+}
+
+/** The calls a new client makes to a broker of 0.2.x where they differ from the table above. */
+export interface OldPostEndpoints {
+  "/list-peers": [ListPeersRequest, PeerInfo[]];
+  "/message/unread-count": [UnreadCountRequest, UnreadCountResponse];
+  "/message/peek": [MessageCheckRequest, { messages: PollMessage[]; unread: UnreadCountResponse }];
+  "/message/send": [MessageSendRequest, MessageSendResponse];
+  "/message/send-cli": [{ pool_name?: string; to_peer_id?: string; body: string }, MessageSendResponse];
+  "/pool/list": [PoolListRequest, PoolInfo[]];
+  "/pool/status": [PoolStatusRequest, PoolStatusResponse];
+  "/pool/join": [PoolJoinRequest, unknown];
+  "/pool/invite": [PoolInviteRequest, unknown];
+  "/pool/leave": [PoolLeaveRequest, unknown];
+  "/pool/create-cli": [{ name: string; purpose?: string }, PoolCreateResponse];
+  "/pool/invite-cli": [{ pool_name: string; target_peer_id: string }, unknown];
 }

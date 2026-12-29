@@ -1,4 +1,5 @@
-// Loaded by the real os 0.2.0 extension loader. Synthetic inference, no HTTP model calls.
+// Loaded by the real os extension loader. Synthetic inference, no HTTP model calls.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -9,6 +10,10 @@ function log(kind: string, data: Record<string, unknown> = {}) {
 }
 function text(m: any) { return typeof m?.content === "string" ? m.content :
   (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n"); }
+/** The delivered bodies that this request holds, in order. A body counts as often as it stands there. */
+const bodiesIn = (messages: string[]) => messages.flatMap(s => s.startsWith("[CCT peer messages") ?
+  [...s.matchAll(/<peer-body-([\w-]+)>\n([\s\S]*?)\n<\/peer-body-\1>/g)].map(m => m[2]) : []);
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export default function (pi: ExtensionAPI) {
   let request = 0;
@@ -57,7 +62,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("message_end", e => {
     if (e.message.role === "custom" || e.message.role === "toolResult")
       log("message_end", { role: e.message.role, customType: e.message.customType,
-        toolName: e.message.toolName, content: text(e.message).slice(0, 600) });
+        toolName: e.message.toolName, content: text(e.message).slice(0, 4_000) });
   });
   pi.on("tool_call", e => log("tool_call", { toolName: e.toolName }));
   pi.on("tool_result", e => log("tool_result", { toolName: e.toolName,
@@ -74,7 +79,7 @@ export default function (pi: ExtensionAPI) {
     const output = fs.openSync(process.env.HARDENING_SIBLING_LOG!, "a");
     try {
       ownedSibling = spawn(process.execPath, ["--import", loader, server], {
-        env: { ...process.env, CCT_RUNTIME: "os", CCT_TOOL_SURFACE: "compact" },
+        env: { ...process.env, CCT_RUNTIME: "os", CCT_OS_INBOX_BODY: "1" },
         stdio: ["pipe", output, output],
       });
       ownedSibling.on("error", error => log("owner_sibling_error", { error: String(error) }));
@@ -113,23 +118,22 @@ export default function (pi: ExtensionAPI) {
     streamSimple(model: any, context: any) {
       const last = context.messages.at(-1);
       const messages = context.messages.map((m: any) => text(m));
-      const notice = messages.some((s: string) => s.includes("[CCT peer inbox notice]"));
-      const latestNoticeIndex = context.messages.findLastIndex((m: any) => m.role === "user" && text(m).includes("[CCT peer inbox notice]"));
-      const checked = context.messages.some((m: any, i: number) => i > latestNoticeIndex &&
-        m.role === "toolResult" && m.toolName === "cct_check_messages");
+      const delivered = messages.some((s: string) => s.includes("[CCT peer messages"));
       const hold = last?.role === "user" && text(last) === "HOLD";
-      const lastCheck = context.messages.findLast((m: any) => m.role === "toolResult" && m.toolName === "cct_check_messages");
-      const pong = /\[DM\][^\n]*PINGPONG:(\d+)/.exec(text(lastCheck));
-      const alreadySent = context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct") >
-        context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct_check_messages");
+      const check = last?.role === "user" && text(last) === "CHECK_SLOW";
+      const lastPing = messages.findLastIndex((s: string) => /^PINGPONG:\d+\n<\/peer-body-/m.test(s));
+      const pong = [...(messages[lastPing] ?? "").matchAll(/^PINGPONG:(\d+)\n<\/peer-body-/gm)].at(-1);
+      const alreadySent = context.messages.findLastIndex((m: any) => m.role === "toolResult" && m.toolName === "cct") > lastPing;
       const pongTarget = process.env.HARDENING_PONG_TARGET_FILE && fs.existsSync(process.env.HARDENING_PONG_TARGET_FILE)
         ? fs.readFileSync(process.env.HARDENING_PONG_TARGET_FILE, "utf8").trim() : "";
-      const pongSend = lastCheck && !alreadySent && pong && pongTarget && Number(pong[1]) < 24;
-      const name = hold ? "hardening_hold" : pongSend ? "cct" : notice && !checked && last?.role !== "toolResult" ? "cct_check_messages" : undefined;
+      const pongSend = pong && !alreadySent && pongTarget && Number(pong[1]) < 24;
+      const name = hold ? "hardening_hold" : check ? "cct_check_messages" : pongSend ? "cct" : undefined;
       const args = pongSend ? { action: "send", to: pongTarget, message: `PINGPONG:${Number(pong[1]) + 1}` } : {};
       if (pongSend) log("pong_send", { target: pongTarget, n: Number(pong[1]) + 1 });
       const seq = ++request;
-      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), notice, checked, tool: name });
+      log("provider_request", { seq, lastRole: last?.role, lastText: text(last).slice(0, 140), delivered, tool: name,
+        bodies: bodiesIn(messages), texts: messages.map((s: string) => s.slice(0, 2_000)), history: context.messages.map(hash),
+        setup: hash([context.systemPrompt, context.tools]) });
       const stream = createAssistantMessageEventStream();
       const content: any[] = name ? [{ type: "toolCall", id: `hardening-${seq}`, name, arguments: args }] :
         [{ type: "text", text: "Synthetic response" }];
@@ -139,10 +143,8 @@ export default function (pi: ExtensionAPI) {
         stopReason: name ? "toolUse" : "stop", timestamp: Date.now() };
       const emit = () => { stream.push({ type: "start", partial: output });
         stream.push({ type: "done", reason: output.stopReason, message: output }); stream.end(); };
-      if (notice && process.env.HARDENING_DELAY_NOTICE === "1" && !checked) {
-        log("notice_provider_held", { seq });
-        setTimeout(emit, 11000);
-      } else queueMicrotask(emit);
+      // Time for a message to arrive before the check that the model has decided on.
+      if (check) setTimeout(emit, 3_000); else queueMicrotask(emit);
       return stream;
     },
   });

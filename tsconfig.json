@@ -11,5 +11,6 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["*.ts", "shared/*.ts", "test/*.ts"]
+  "include": ["*.ts", "broker/**/*.ts", "ops/**/*.ts", "runtimes/**/*.ts", "session/**/*.ts", "shared/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules", "test/fixtures"]
 }

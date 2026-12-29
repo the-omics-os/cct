@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.3.0
+
+Update and rollback: [docs/UPGRADE-0.3.md](docs/UPGRADE-0.3.md). The tool list and
+instructions changed. Resumed sessions of Claude Code 2.1.358, Codex 0.177.4 and os with Claude Haiku kept their
+prompt cache when measured. Other models in os were not measured; there, one miss at the first request after the
+update is possible.
+
+### Added
+
+- Idle agents are woken without a cron job. Claude Code in a terminal by a hook that waits beside the session, Codex
+  0.149 or newer by `codex queue`, grok by a monitor. Not woken: Claude Code in editors and the desktop app, older
+  Codex, one-shot runs, closed sessions, and a session after Esc until you write to it.
+- Messages have a number, sender ID, age and "to you", and can be answered with `reply_to`. A pool message has an
+  urgency, `now` or `next`.
+- Pools: context on join, task claims with takeover, remove member, close pool, history with read-by, several invites
+  in one call, a pool name rule.
+- `cct doctor`, `cct restart`, `cct start --local`, `cct lan-start --bind`, `cct wait`, `cct pool show|remove|close`,
+  `cct broadcast --next`, `cct install --dry-run` and `--dev`, `cct config set remote` and `set strict`.
+- A local token and strict mode. A new installation starts strict; an upgraded one does not.
+- A broker log, `broker.log`, without message text or secrets.
+
+### Changed
+
+- Claude Code, Codex and grok have three tools, `cct_check_messages`, `cct_send_message` and `cct`, in place of 17.
+  os keeps two. The tool list of the three is 2,301 bytes of JSON, that of os 2,038.
+- Messages are pushed: a session's server holds a request open at the broker in place of polling every 2 seconds.
+- A message counts as read 5 seconds after it was handed to the agent, and not if the call was cancelled. One that
+  may not have arrived is shown again.
+- A new message refuses at most one tool call.
+- A new session has to give an urgency for a message to a whole pool.
+- On os, a pool message to this agent, or marked `now`, starts an idle session, like a direct message.
+- Going offline no longer ends pool memberships or drops mail. A direct message to an offline agent is stored, and
+  its sender is told once.
+- Peers are addressed by exact name or ID; prefixes no longer match.
+- A Claude Code session keeps its ID after `/clear`. A Codex chat is identified by the ID that Codex sends with a
+  tool call; transcripts are no longer read, and a forked chat is its own agent.
+- The programs run as built bundles. Hook commands go through `~/.cct/current`, so they stay the same in later
+  releases.
+- `cct kill` stops only a process that is verified as a CCT broker.
+
+### Fixed
+
+- `cct install --project` writes the server into `.mcp.json`. It used `./.claude.json` before, where Claude Code never looks.
+- os: the warning after a model error that no retry can fix is shown. It never was.
+- `cct install --project` and `cct uninstall --project` without a runtime flag change only Claude Code. Before, they also changed
+  the global setup of Codex, os and grok.
+- `cct install` leaves os as it is, and goes on, if the shell lacks `PI_CODING_AGENT_DIR` of the os launcher. `cct uninstall`
+  refuses before it changes anything if os still loads CCT.
+
+### Removed
+
+- Release votes and the idle throttle, and the messages "joined", "left", "disconnected" and "reconnected".
+- `CCT_IDLE_TIMEOUT_MS` and `CCT_TOOL_SURFACE`.
+
+### Compatibility
+
+The database is migrated once, after a backup, by adding columns and tables only. Sessions of 0.2.x keep working with
+the new broker, and new sessions work with a 0.2.x broker by polling. Nothing is deleted in the first 14 days; after
+that, messages that everybody has read are deleted when 30 days old, and identities unseen for 30 days are removed.
+
 ## 0.2.10
 
 ### Fixed
@@ -119,13 +179,51 @@ of `test-integration.sh`).
 
 ### Added
 
-- grok-cli runtime (experimental): `cct install --grok` / `cct uninstall --grok`
-  write or remove a one-line plugin stub at `~/.grok/plugins/cct.js` that loads
-  `grok-plugin.ts`. One peer per grok instance directory
-  (`session_key = grok:<sanitized dir>`), with register, heartbeat, revive and
-  unregister. Identity and lifecycle only: no message delivery or tools yet.
-  Without runtime flags, `cct install` also selects grok when `grok` is on PATH
-  or `~/.grok` exists. Acceptance: `npm run test:grok-identity` (private broker).
+- grok-cli runtime: first-class peers with stable identity and message delivery.
+  `cct install --grok` / `cct uninstall --grok` write or remove
+  `~/.grok/hooks/cct.json` (honors `GROK_HOME`). The MCP server is reused from
+  `~/.claude.json`, which grok loads; `[mcp_servers.cct]` is added to
+  `~/.grok/config.toml` only when that entry is missing. Without runtime flags,
+  `cct install` also selects grok when `grok` is on PATH or `~/.grok` exists.
+  - Detection prefers the nearest ancestor process named `grok` over env vars
+    (`AI_AGENT=os` leaks into a grok started from an os shell).
+  - Identity `grok:<GROK_SESSION_ID>` (fallback `grok-host:<pid>_<start>`): the same
+    peer survives MCP respawns, `grok -r` and reconnects. Names are `grok-XXXX`.
+    The pidmap is `grok_<pid>_<start>` so Claude's `hook.sh` (also loaded by grok)
+    can never match it.
+  - Busy delivery: `hook-grok.sh` adds a non-blocking `PreToolUse` note once per
+    unread state and holds the turn end once (`Stop`, guarded by `stopHookActive`).
+  - Idle delivery: the agent starts one persistent `monitor` running
+    `monitor-grok.sh`; each new unread state wakes it. Grok discards
+    `UserPromptSubmit` stdout, so there is no prompt injection.
+  - Visible signal: `statusline-grok.sh`, a `[ui.status_line]` command row refreshed
+    every 2s: `CCT <name> · ✉ DM(1) @pool(2) · wake on|off`. Installed only when
+    `config.toml` has no `status_line`; an existing one is never replaced. The grok
+    pidmap gained a third field (the session id) so the row can find its peer.
+  - Idle wake survives `grok -r` and `/new`: the monitor writes a heartbeat, and the
+    first tool call of a grok process without a live monitor gets a one-time reminder
+    to start one (verified: an agent given a prompt that never mentioned CCT started it).
+  - Limits: hooks need folder trust (`/hooks-trust` or `--trust`), including
+    user-level hooks; the agent must start the monitor. Headless `grok -p` runs: the
+    reminder makes the agent start the monitor, and a running monitor keeps `grok -p`
+    from exiting (seen live, not yet fixed).
+  - Acceptance: `npm run test:grok` (87 checks; private broker, temp `HOME`/`GROK_HOME`). Also
+    verified by hand against grok 1.0.77 (idle wake, busy nudge, resume identity,
+    monitor reminder). The status row itself is only unit-tested against grok's
+    documented payload: `[ui]` loads solely from `~/.grok/config.toml`.
+
+### Fixed
+
+- Claude Code: `hook.sh` never blocked on unread messages. Since 2026-07-03 (commit
+  2ba3729, first released in 0.2.0) it read the pidmap and flag with `read -r ... || exit 0`, but CCT writes
+  both files without a trailing newline, so `read` returned 1 and the hook exited
+  before checking anything. Only the 60s cron poll delivered. Now `|| [ -n "$VAR" ]`,
+  as the Codex hooks already did. Sessions that were silently skipped will start to
+  be blocked on their next tool call after an unread message, as designed.
+- All runtimes: a message that arrived after an agent had read once did not raise
+  the unread flag until the next explicit `cct_check_messages`: the poller skipped
+  flag writes while a deferred ack was pending. It now keeps polling and subtracts
+  the pending batch per pool, and discards a result that raced with an ack.
 
 ## 0.2.4
 
@@ -301,4 +399,4 @@ GitHub `v0.2.0` tag is preserved; no earlier history was overwritten.
 - Send confirmation is not receipt or completion. No fsync handoff, exactly-once
   effects, closed-process wake, crash-proof retention or long body soak is claimed.
 
-See the [delivery contract](cct/DM_BODY_PROTOTYPE.md) for details.
+See the [delivery contract](docs/DM_BODY_PROTOTYPE.md) for details.

@@ -1,6 +1,9 @@
 # CCT Architecture — Design Decisions
 
-Core design date: 2026-04-19. Last published release: 0.2.5 (footer: D20; 0.2.4 fixes idle-wake duplicate delivery; 0.2.5 merges presence notices and skips the stale sweep after sleep).
+**0.3.0:** D21 to D33 below are current. D1 to D20 are kept as the record of how the design got here; where a later
+decision replaced one, a note under its title says so.
+
+Core design date: 2026-04-19.
 Status: design authority; user UI approval covers the 0.2.1 cards. The 0.2.3 footer (D20) has automated acceptance and no recorded user visual approval. D16–D20 extend the original
 Claude-only design.
 The existing `v0.2.0` tag is preserved, not overwritten.
@@ -8,11 +11,15 @@ The existing `v0.2.0` tag is preserved, not overwritten.
 ## Design Decisions (resolved)
 
 ### D1: Delivery model
+
+> **Replaced in 0.3.0 by D26:** idle sessions are woken by their own runtime; cron is only the fallback.
 **Decision: Stock Claude Code only. Next-tool-boundary delivery. Idle delivery is best-effort via cron.**
 
 The research proves no MCP-native push exists for API auth. PreToolUse hook is our primary delivery. CronCreate is best-effort for idle sessions — we tell Claude to set it up in MCP instructions, but correctness never depends on it. If Anthropic unblocks `claude/channel` later, we add it as an accelerator — the architecture doesn't change.
 
 ### D2: Single source of truth
+
+> **Partly replaced in 0.3.0 by D21:** SQLite stays the only message store; the 2 s polling is replaced by a held request, and the hook reads a state file (D25).
 **Decision: SQLite broker only. No file-based message queues.**
 
 The broker owns all state: peers, pools, memberships, messages. The hook does NOT read inbox bodies or curl the broker. Instead, the **MCP server writes a derived flag** (`~/.cct/flags/{peer_id}.unread`, containing `total|entries|timestamp`, D20) whenever it polls the broker. The hook reads this small file and ignores stale flags. The MCP server keeps the flag in sync; SQLite remains authoritative.
@@ -29,6 +36,8 @@ and D19's bounded body/receipt files are derived coordination data, not durable
 message queues or an exactly-once guarantee.
 
 ### D3: Hook performance
+
+> **Partly replaced in 0.3.0 by D25:** still pure bash; the file that is read is the session's state file.
 **Decision: Pure bash, no python, no curl. Read one small file.**
 
 The hook does:
@@ -41,6 +50,8 @@ The hook does:
 No python. No curl. No HTTP. Target: <5ms for non-CCT sessions, <10ms for CCT sessions with no messages.
 
 ### D4: Peer lifecycle
+
+> **Still true.** Pool membership is no longer required to receive a message: direct messages count too.
 **Decision: Auto-register on MCP connect. Discoverable immediately. Hook only activates after pool membership.**
 
 Every session with the CCT MCP server gets registered in the broker. `cct_list_peers` shows all registered peers. But the hook only blocks tools if the peer is in at least one pool AND has unread messages. Peers not in any pool = zero interruption.
@@ -48,6 +59,8 @@ Every session with the CCT MCP server gets registered in the broker. `cct_list_p
 This resolves the contradiction: peers are discoverable (for invitation) but not interrupted until they join a pool.
 
 ### D5: Message state machine
+
+> **Partly replaced in 0.3.0 by D22:** `read_at` is still the only state; when it is set has changed.
 **Decision: Two states only: `unread` and `read_at`. No `delivered`, no `ack`.**
 
 The database stores `read_at` (nullable); unread = `read_at IS NULL`. The MCP
@@ -65,31 +78,43 @@ receipts that set the same `read_at`; no delivery state is added.
 A pool broadcast creates one row in `messages` (the content) and N rows in `message_recipients` (one per pool member, each with their own `read_at`). This correctly handles per-recipient read state.
 
 ### D7: Invite model
+
+> **0.3.0:** still a forced join, with one notice that neither refuses a tool call nor starts an agent.
 **Decision: Invite = forced join in v1. Schema supports accept/decline for v2.**
 
 `cct_invite_to_pool` immediately adds the peer as a member. The invited peer gets a system message in their inbox: "You were added to pool X by Y." The `pool_members` table has a `role` column (values: `member`, `admin`, `creator`) and a `status` column (values: `active`, `invited`, `left`) — only `active` and `left` are used in v1, but `invited` is ready for v2 accept/decline flow.
 
 ### D8: Hierarchy
+
+> **Replaced in 0.3.0 by D28:** removing members and closing a pool depend on the creator role.
 **Decision: Schema supports roles. V1 uses them only for display, not enforcement.**
 
 `pool_members.role` stores `creator`, `admin`, or `member`. The pool creator is `creator`. In v1, all roles have equal permissions. In v2, we can add enforcement (only admin/creator can invite, only creator can delete pool). No rework needed.
 
 ### D9: Message ordering
+
+> **Replaced in 0.3.0:** messages are ordered by their message ID, which agents see and use to reply.
 **Decision: Broker assigns monotonic sequence number per pool.**
 
 `messages.seq` is an auto-incrementing integer scoped to the pool. No timestamp-based ordering claims. Messages are delivered in `seq` order within a pool. DMs use a global sequence.
 
 ### D10: Pool lifecycle
+
+> **Replaced in 0.3.0 by D28:** an ended pool is not reactivated by a join.
 **Decision: Pools survive until explicitly deleted or all members exit. Archived, not destroyed.**
 
 When the last member exits (process dies or leaves), the pool status becomes `archived`. Archived pools are invisible to `cct_list_pools` but remain in the database. A peer can rejoin an archived pool, which reactivates it.
 
 ### D11: Peer crash handling
+
+> **Replaced in 0.3.0 by D23:** going offline ends nothing and announces nothing.
 **Decision: Stale peer cleanup notifies pool members.**
 
 Broker checks PIDs every 30s. Dead peers are marked `status = 'dead'`. A system message is inserted into each pool the dead peer was in: "Peer X (cwd) disconnected." Pool members see it on their next check.
 
 ### D11b: Stable peer identity across restarts and network changes
+
+> **Partly replaced in 0.3.0 by D23 and D24:** the session key stays the anchor; membership restore is only needed after a 0.2.x broker.
 **Decision: Anchor registration to a stable session key, for BOTH runtimes. Recover in place on reap, never mint a fresh id mid-session.**
 
 The CCT peer id/name must survive MCP-server restarts, `/mcp` reconnects, and network transitions (e.g. a Wi-Fi change that makes the broker unreachable long enough for stale-cleanup to mark the peer dead). To achieve this, `/register` is keyed on `session_key`:
@@ -109,6 +134,8 @@ Recovery is proactive: `server.ts:sendHeartbeat` no longer exits when the broker
 - **`cli.ts` (`cct whoami` from a bare shell) still resolves identity via pidmap process-ancestry, not the session key.** Works for shells descended from the Claude host; a detached shell that only has the env var can't resolve the peer. Low impact — `cct_whoami` and `cct_list_peers` are authoritative for Claude/Codex; os compact sessions use `cct` with `action: status` for their identity.
 
 ### D11c: Codex session key is the fork-chain root, resolved from rollout transcripts
+
+> **Replaced in 0.3.0 by D24:** transcripts are not read any more.
 **Decision: Derive the codex session key from codex's own transcripts, keyed on the ROOT of the fork chain. Never trust env propagation, and never key on the current session id.**
 
 D11b assumed codex exports its session id to the MCP server. It does not — a live cct MCP server spawned by codex has only the `CCT_*` vars from `config.toml`, so `env_vars = ["CODEX_THREAD_ID", ...]` forwards nothing and **every codex peer row was written with `session_key = NULL`**. The whole stable-identity mechanism was inert for codex: each MCP respawn inserted a new row (new id, new `codex-XXXX` name), and `reregister()` bailed on the `!sessionKey` guard. Observed: 12 codex rows in one day for one conversation, all `NULL`.
@@ -133,6 +160,9 @@ The pidmap key stays the **current** session id (`codex_{session_id}`) — that 
 - **Unresolvable host process degrades the key.** If the codex ancestor is not discoverable, the key falls back to host scope. In practice codex outlives its MCP child, and if it doesn't the MCP server exits anyway.
 
 ### D12: Security model
+
+> **0.3.0:** extended by D30: a local token and strict mode.
+
 **Decision: Per-user private runtime directory. Peer secrets for broker auth.**
 
 - Runtime dir: `~/.cct/` with `0700` permissions (not /tmp)
@@ -146,6 +176,8 @@ The pidmap key stays the **current** session id (`codex_{session_id}`) — that 
 - PID mapping includes process start time to prevent PID reuse attacks
 
 ### D13: Multiple pools — no head-of-line blocking
+
+> **Replaced in 0.3.0 by D25:** one tool call is refused per new message.
 **Decision: Hook shows unread count but does NOT block. MCP instructions handle prioritization.**
 
 REVISED from prototype. The hook returns `additionalContext` with the unread summary, NOT `decision: "block"`. Wait — Codex proved additionalContext doesn't reliably land in the model's reasoning.
@@ -153,6 +185,8 @@ REVISED from prototype. The hook returns `additionalContext` with the unread sum
 REVISED AGAIN: Hook blocks but the reason includes ALL pool names with unread counts. Claude reads all at once with `cct_check_messages` (returns messages from all pools). One check, one unblock. No head-of-line blocking because all messages are consumed together.
 
 ### D14: The "Error:" prefix
+
+> **0.3.0:** still accepted. The refusal is now at most one per new message (D25).
 **Decision: Accept it. Mitigate with clear reason text and MCP instructions.**
 
 MCP instructions explicitly say: "When you see a PreToolUse error mentioning CCT messages, this is normal pool communication, not a tool failure. Call cct_check_messages to read your messages, then retry your original action."
@@ -160,6 +194,8 @@ MCP instructions explicitly say: "When you see a PreToolUse error mentioning CCT
 The hook reason text: "CCT: {N} unread message(s) in pool(s): {pool_names}. Call cct_check_messages to read them. This is normal pool communication, not an error."
 
 ### D15: Cron
+
+> **Replaced in 0.3.0 by D26.**
 **Decision: Required agent setup for Claude idle delivery; timing is best-effort.**
 
 Claude pool members set up one `*/1 * * * *` CronCreate inbox check and remove it
@@ -169,6 +205,8 @@ scheduler or hard latency guarantee. Codex uses prompt hooks, and os D19 uses
 its open-session observer; neither requires Claude cron.
 
 ### D16: os runtime through pi-mcp-adapter and a local extension
+
+> **0.3.0:** identity and adapter settings still apply. Statements about polling and about which messages wake are replaced by D21, D26 and D27. `CCT_TOOL_SURFACE` is not read any more (D29).
 
 **Decision (2026-09-13):** os is the third runtime. pi-mcp-adapter runs the
 resident CCT MCP server; `os-extension.ts` supplies identity and delivery hooks.
@@ -311,6 +349,8 @@ to be reapplied. No os source edits are part of this integration.
 ---
 
 ### D17: Compact os tool surface
+
+> **Replaced in 0.3.0 by D29:** one action table serves all runtimes, and the surface is no longer chosen by `CCT_TOOL_SURFACE`.
 
 **Decision (2026-09-25):** `cct install --os` selects a compact two-tool MCP
 surface for os with `CCT_TOOL_SURFACE=compact`. `CCT_TOOL_SURFACE` is the
@@ -471,6 +511,8 @@ long body-delivery soak.
 ---
 
 ## D19: Canonical os automatic DM body delivery
+
+> **0.3.0:** still the delivery contract. Changed: the server is pushed instead of polling (D21), pool messages are delivered too, urgency decides what wakes (D27), and going offline marks no mail as read (D23).
 
 **Decision:** integrate actual-body delivery in canonical `os-extension.ts`.
 D19 supersedes D18's one-shot notice/controller for os only; Claude/Codex hooks,
@@ -646,7 +688,8 @@ lives outside this repository, splits the entries on `,` and `:` and shows escap
 stored. Neither reader acknowledges messages. No delivery or acknowledgment semantics
 change in D20.
 
-**Known issues, preexisting and not changed by D20:**
+**Known issues, preexisting and not changed by D20** (0.3.0: the first is intended now, because messages already
+addressed to a peer still arrive after it leaves a pool):
 - The os flag and body feed derive from `/message/peek` (also used by
   `cct_check_messages`). That query does not filter by active pool membership, while
   `/message/unread-count` does. Unread messages from a pool the peer has left
@@ -655,157 +698,128 @@ change in D20.
 - At startup the footer can show `inbox stale` for up to about two seconds, until the
   first poll writes the body feed.
 
-## SQLite Schema
+## Decisions of 0.3.0
 
-```sql
-PRAGMA journal_mode = WAL;
-PRAGMA busy_timeout = 5000;
-PRAGMA foreign_keys = ON;
+### D21: Messages are pushed
+**Decision:** each session server holds one request open at the broker (`/message/wait`) until something changes. It
+writes what it learns into a small state file for hooks and waiters.
+**Reason:** polling every 2 seconds delayed every message and kept an idle machine busy. A held request needs no new
+dependency and works through proxies with a shorter hold time. With a 0.2.x broker the server still polls.
 
-CREATE TABLE peers (
-  id            TEXT PRIMARY KEY,         -- 8-char random
-  name          TEXT NOT NULL,            -- human-readable (from env or auto)
-  secret        TEXT NOT NULL,            -- 32-char random, required for mutations
-  pid           INTEGER NOT NULL,
-  pid_start     TEXT NOT NULL,            -- process start time (prevents PID reuse)
-  runtime       TEXT NOT NULL DEFAULT 'claude',
-  session_key   TEXT,                     -- stable session id (Codex session id / CLAUDE_CODE_SESSION_ID); NULL for legacy PID-keyed peers
-  host_pid      INTEGER,                  -- Claude/Codex host process watched for orphan cleanup
-  host_pid_start TEXT,
-  cwd           TEXT NOT NULL,
-  git_root      TEXT,
-  git_branch    TEXT,
-  summary       TEXT NOT NULL DEFAULT '',
-  status        TEXT NOT NULL DEFAULT 'active',  -- 'active', 'dead'
-  died_at       TEXT,                    -- when marked dead; matches dropped memberships' left_at for revive
-  registered_at TEXT NOT NULL,
-  last_seen     TEXT NOT NULL
-);
+### D22: Read means read by the agent, as far as a server can know
+**Decision:** a message counts as read 5 seconds after the answer that holds it was written, unless the program
+cancelled the call or closed the connection. Otherwise it is handed out again, marked `shown again`.
+**Reason:** acknowledging on the next check left the last batch unread for ever; acknowledging at once lost messages
+when a turn was cancelled. A repeated message costs less than a lost one.
 
-CREATE TABLE pools (
-  id            TEXT PRIMARY KEY,         -- 8-char random
-  name          TEXT NOT NULL UNIQUE,
-  purpose       TEXT NOT NULL DEFAULT '',
-  status        TEXT NOT NULL DEFAULT 'active',  -- 'active', 'archived'
-  created_by    TEXT NOT NULL,            -- peer_id or 'cli'
-  created_at    TEXT NOT NULL
-);
+### D23: Offline is not gone
+**Decision:** an agent is online for 45 seconds after its last sign of life. Offline changes neither its memberships
+nor its mail. The broker does not test process IDs. A sender of a direct message is told once that the recipient is
+offline.
+**Reason:** marking a session dead dropped it from its pools and filled pools with join and leave messages, also
+after a sleeping laptop.
 
-CREATE TABLE pool_members (
-  pool_id       TEXT NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
-  peer_id       TEXT NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
-  role          TEXT NOT NULL DEFAULT 'member',   -- 'creator', 'admin', 'member'
-  status        TEXT NOT NULL DEFAULT 'active',   -- 'active', 'invited', 'left'
-  joined_at     TEXT NOT NULL,
-  left_at       TEXT,
-  PRIMARY KEY (pool_id, peer_id)
-);
+### D24: One identity for each conversation
+**Decision:** the session key is the conversation's own ID: Claude Code's session ID, the `sessionId` that Codex sends
+with a tool call, the os or grok session ID. A server registers when it knows that ID; a program that gives none gets a
+one-off identity. Claude's `/clear` keeps
+the identity; a resumed or forked conversation has its own.
+**Reason:** reading Codex transcripts depended on a private file format, and a guess from them could give two
+conversations one identity, so that each read the other's mail.
 
-CREATE TABLE messages (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  pool_id       TEXT REFERENCES pools(id) ON DELETE CASCADE,  -- null = DM
-  from_id       TEXT NOT NULL,            -- peer_id or 'cli' or 'system'
-  body          TEXT NOT NULL,
-  msg_type      TEXT NOT NULL DEFAULT 'chat',  -- 'chat', 'system', 'join', 'leave'
-  seq           INTEGER NOT NULL,         -- monotonic per pool (or global for DMs)
-  created_at    TEXT NOT NULL
-);
+### D25: A hook refuses once for each new message
+**Decision:** hooks read the state file, never the network. A new chat message refuses at most one tool call; notices
+never do. A call with a long input is let through and the message is announced at a later one.
+**Reason:** blocking until the inbox was read stopped work again and again, and rewriting a large tool call costs
+more than a later notice. Hooks fail open: any doubt lets the call through.
 
-CREATE TABLE message_recipients (
-  message_id    INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-  peer_id       TEXT NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
-  read_at       TEXT,                     -- null = unread
-  PRIMARY KEY (message_id, peer_id)
-);
+### D26: Each runtime wakes its own idle agent
+**Decision:** Claude Code runs a small waiter from its `Stop` hook (`asyncRewake`); Codex gets one fixed line through
+`codex queue`; grok runs a monitor; os has the extension (D19). No line that starts a turn contains text of a peer.
+An agent that was stopped with Esc is not woken until its user writes. Where nothing can wake (editors, the desktop
+app, Codex before 0.149), the instructions say so.
+**Reason:** a one-minute cron cost a model request per minute per session, and Codex had no idle delivery at all.
 
-CREATE INDEX idx_recipients_unread ON message_recipients(peer_id, read_at)
-  WHERE read_at IS NULL;
+### D27: The sender says whether a message is urgent
+**Decision:** `now` starts an idle agent, `next` waits for its next turn. A message to a whole pool has no default.
+**Reason:** with `now` as default one FYI starts every member; with `next` as default "start phase 2" reaches nobody.
+Only the sender knows which is meant.
 
-CREATE INDEX idx_pool_members_active ON pool_members(peer_id, status)
-  WHERE status = 'active';
+### D28: Pool rules
+**Decision:** joining returns the purpose, members, claims and latest messages. A task claim has one owner and can be
+taken over after 5 minutes offline. The creator (or any member, once the creator has left) can remove members and close
+the pool. Pool names follow one rule, and the name of an ended pool, or of one that slept for 7 days with nobody
+online, can be used again as a new pool. More than 50 unread broadcasts are cut to the newest 30, with a line that
+says how to read the rest. Release votes, the idle throttle and status messages are gone.
+**Reason:** forming a pool of 8 stored 35 messages that stopped tools, a new member learned nothing, and two teams
+could end up in one pool through a reused name.
 
-CREATE INDEX idx_peers_status ON peers(status)
-  WHERE status = 'active';
+### D29: Three tools
+**Decision:** `cct_check_messages`, `cct_send_message` and one `cct` tool with actions; os has the first and the last.
+The check and send tools keep their names and fields.
+**Reason:** 17 tool schemas cost context in every session. The three are 2,301 bytes of JSON. The two names are in
+cron jobs, permission rules and old conversations.
+
+### D30: A local token
+**Decision:** the broker writes a token file that only its user can read. Endpoints new in 0.3.0 need it; old calls
+work without it until strict mode, which a new installation starts with. Requests from web pages are refused. An
+update never changes who is let in, and an automatic start never opens a broker.
+**Reason:** another account on the machine could use the broker, but old sessions cannot send a token and must not
+fall silent.
+
+### D31: One broker, replaced without a gap
+**Decision:** a lock allows one broker per CCT directory. `cct restart` starts the successor first, which waits for
+the port. Sessions never stop or replace a running broker. Installed programs are bundles, and hook commands go
+through the link `~/.cct/current`.
+**Reason:** in a gap any session could start an older broker. A stable path means Codex asks for hook approval only
+when a hook changes.
+
+### D32: Old and new run side by side
+**Decision:** the database changes only by new columns, tables and indexes. Offline is stored as `status = 'dead'`
+with memberships untouched. One module answers the calls of 0.2.x.
+**Reason:** running sessions are updated one at a time, and 0.2.10 must be able to open the database again.
+
+### D33: Retention
+**Decision:** nothing is deleted in the first 14 days. Then messages that everybody read go after 30 days, and unseen
+identities after 30 days (1 day if the session cannot come back).
+**Reason:** the database grew without limit; the first 14 days are the time to go back to 0.2.10.
+
+## Storage
+
+SQLite, `cct.db`, `user_version` 1; the exact SQL is in `broker/schema.ts`. 0.3.0 adds to the 0.2.x tables:
+`messages.to_id`, `from_name`, `reply_to`, `urgency`, `client_key`; `peers.client_version`;
+`pool_members.removed_by`; and the tables `peer_keys` (every session key of an identity), `pool_claims` and
+`broker_meta`.
+
+## File layout
+
+```
+~/.cct/                 0700
+  cct.db                database (broker)
+  config.json           broker address, tokens
+  token                 local token
+  backups/              copy of the database before the migration
+  broker.json           PID, port and version of the running broker
+  broker.stopped        present after `cct kill`
+  broker.log, broker.err
+  install.json, current what `cct install` wrote; link for hooks
+  sessions/             state files, waiters, doorbells
+  fired/                when each hook last ran
+  pidmaps/, flags/      files that 0.2.x hooks, status lines and the os footer read
+
+<package>/
+  broker.ts, broker/    broker
+  server.ts, session/   session server
+  runtimes/             one adapter per agent program
+  cli.ts, ops/          the cct command
+  shared/               wire types, rules, texts, client, hook table
+  hook*.sh, wait.sh     hooks and waiter
+  os-extension.ts, os-mcp-extension.ts
 ```
 
-## File Layout
+## Broker calls
 
-```
-~/.cct/                          0700  Private runtime directory
-  cct.db                               SQLite database (broker)
-  pidmaps/                       0700  PID → peer_id mappings
-    {claude_pid}_{start_time}          Contains: peer_id
-  flags/                         0700  Fast unread count flags
-    {peer_id}.unread                   Contains: total|entries|timestamp (D20)
-    {peer_id}.os-inbox                 Bounded automatic-body snapshot (os)
-    {peer_id}.os-receipt               Bounded late response receipt (os)
-
-<source checkout>/                     Source code
-  package.json
-  tsconfig.json
-  CLAUDE.md
-  broker.ts                            HTTP server + SQLite
-  server.ts                            MCP stdio server
-  cli.ts                               CLI tool
-  os-extension.ts                      os identity/body observer
-  os-mcp-extension.ts                  Outgoing presentation wrapper
-  hook.sh                              PreToolUse hook (pure bash)
-  shared/
-    types.ts                           TypeScript interfaces
-    constants.ts                       Ports, paths, timeouts, compact actions
-    compact.ts                         Compact schemas, validation, dispatch, status formatting
-    os-adapter-config.ts               Verified adapter/per-profile wrapper state
-    os-cct-send-renderer.ts             Display-only outgoing cards
-    os-inbox-renderer.ts                Display-only incoming cards
-    summarize.ts                       Local git-based summary
-```
-
-## MCP Tools — legacy surface (17 tools)
-
-The legacy tool surface is used by Claude Code and Codex. The os installer
-selects the compact surface documented in D17 (two tools: `cct_check_messages`
-and `cct`). The server selects compact only for `CCT_TOOL_SURFACE=compact`;
-unset or other values retain legacy. `cct_check_messages` has a static
-description on both surfaces; the compact recovery result begins with
-`you: <id>/<name>`.
-
-| Tool | Description |
-|------|-------------|
-| `cct_check_messages` | Deferred-ack read: acknowledges the previous successful check, then returns currently unread messages. |
-| `cct_whoami` | Show this session's CCT peer ID/name. `CODEX_THREAD_ID` is not a CCT peer ID. |
-| `cct_send_message` | Send DM (to: "peer-name") or pool broadcast (to: "@pool-name") or directed pool msg (to: "@pool-name/peer-name") |
-| `cct_list_peers` | List all registered peers with name, cwd, branch, summary, pool memberships |
-| `cct_list_pools` | List all active pools with members and purpose |
-| `cct_create_pool` | Create pool with name + purpose. Creator auto-joins as creator role. |
-| `cct_join_pool` | Join an existing pool |
-| `cct_leave_pool` | Leave a pool |
-| `cct_invite_to_pool` | Add a peer to a pool (forced join in v1) |
-| `cct_set_summary` | Update this peer's work summary |
-| `cct_pool_status` | Show detailed pool info: members, roles, recent activity |
-| `cct_list_services` | List registered infrastructure services |
-| `cct_propose_release` | Propose releasing a peer from a pool |
-| `cct_vote_release` | Vote yes/no on an active release proposal |
-| `cct_set_pool_idle` | Ask pool members to reduce polling during deep work |
-| `cct_clear_pool_idle` | Clear pool idle throttle early |
-| `cct_self_terminate` | Terminate own host session; requires a reason |
-
-## Broker Endpoints
-
-Peer mutations require `peer_secret`; registration, CLI and service endpoints
-have separate contracts. LAN Bearer authentication covers everything except
-`/health`. See `broker.ts` and the endpoint list in AGENTS.md for the full surface.
-
-**Peers:** `/register`, `/heartbeat`, `/unregister`, `/set-summary`, `/list-peers`
-**Pools:** `/pool/create`, `/pool/join`, `/pool/leave`, `/pool/invite`, `/pool/list`, `/pool/members`, `/pool/status`
-**Messages:** `/message/send`, `/message/poll`, `/message/read`, `/message/unread-count`
-**System:** `/health` (GET)
-
-## Hook Logic (pure bash)
-
-`hook.sh` parses the Claude tool call, exempts CCT tools and ToolSearch, resolves
-the peer through process pidmaps and reads the leading count from the derived flag
-(`total|entries|timestamp`, D20; the hook ignores the entries apart from echoing them). Missing/malformed/stale flags allow work. Fresh unread counts
-block ordinary calls with the recovery tool named in the reason. `hook-codex.sh`
-implements the corresponding Codex JSON contract. The canonical os extension
-never blocks tools. These hook files are the implementation authority; no HTTP,
-Python or jq call is required on the hot path.
+`broker/main.ts` holds the table. `GET /health` needs nothing. New clients use `/register`, `/peer/*`,
+`/heartbeat`, `/unregister`, `/set-summary`, `/message/wait|inbox|read|send|history`, `/pool/*` and `/service/*`;
+`broker/legacy.ts` answers what only 0.2.x calls. Token rules: D30. In LAN mode every call except `/health` needs the
+shared token.

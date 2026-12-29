@@ -1,53 +1,38 @@
 #!/bin/bash
-# CCT PreToolUse hook — pure bash, no python, no curl, no jq
-# Flag format: count|pool_summary|timestamp  (e.g. "3|feature:2,bugs:1|1713567890000")
-# Fail-open on any error.
-
-# 1. Parse tool_name with bash builtins
-read -r INPUT
-TOOL_NAME="${INPUT##*\"tool_name\":\"}"
-TOOL_NAME="${TOOL_NAME%%\"*}"
-
-# 2. Skip CCT tools and ToolSearch
-case "$TOOL_NAME" in *cct_*|ToolSearch) exit 0 ;; esac
-
-# 3. Find peer ID via pidmap
-_CCT="${CCT_DIR:-$HOME/.cct}"
-PIDMAP="$_CCT/pidmaps/${PPID}_"*
-[ -f $PIDMAP ] || exit 0
-IFS= read -r PEER_ID < $PIDMAP || exit 0
-PEER_ID="${PEER_ID%%|*}"
-
-# 4. Check unread flag
-FLAG="$_CCT/flags/${PEER_ID}.unread"
-[ -f "$FLAG" ] || exit 0
-IFS= read -r RAW < "$FLAG" || exit 0
-[ -z "$RAW" ] && exit 0
-
-# 5. Parse count from first field (before |)
-COUNT="${RAW%%|*}"
-[ "$COUNT" = "0" ] || [ -z "$COUNT" ] && exit 0
-
-# 6. Parse timestamp and check freshness (ignore if >30s stale)
-POOLS=""
-case "$RAW" in
-  *"|"*"|"*)
-    REST="${RAW#*|}"
-    POOLS="${REST%%|*}"
-    TS="${REST##*|}"
-    if [ -n "$TS" ]; then
-      NOW_MS=$(($(date +%s) * 1000))
-      AGE=$(( NOW_MS - TS ))
-      [ "$AGE" -gt 30000 ] 2>/dev/null && exit 0
-    fi
-    ;;
-esac
-
-# 7. Build reason with pool names
-if [ -n "$POOLS" ]; then
-  REASON="CCT: ${COUNT} unread message(s) in ${POOLS}. Call cct_check_messages to read them. This is normal pool communication, not an error."
-else
-  REASON="CCT: ${COUNT} unread message(s). Call cct_check_messages to read them. This is normal pool communication, not an error."
+# CCT hook for Claude Code: PreToolUse, UserPromptSubmit, Interrupt. Waking an idle session is the job of wait.sh.
+[ -n "$GROK_HOOK_EVENT" ] && exit 0                            # grok loads Claude's hooks too
+. "${BASH_SOURCE%/*}/hook-common.sh" || exit 0
+read_input 2048; field hook_event_name; EVENT="${V:-PreToolUse}"; fired claude
+# Where /bin/sh is dash, as on Linux, the shell that runs this command stays between Claude and the hook. /proc names its parent.
+P=$PPID; { read -r _ G _ V _ < "/proc/$P/stat"; } 2>/dev/null && case "$G" in '(sh)'|'(dash)') P=$V ;; esac
+K="$S/$P"
+if pick "$K".*.state; then HAVE=1
+elif alive "$CLAUDE_PID" && pick "$S/$CLAUDE_PID".*.state; then
+  # A Claude without CCT that an agent started in its shell may have inherited the variable. The mail of that agent is not for it.
+  get "$S/$CLAUDE_PID.session"; field session_id; case "${G%%|*}" in ''|"$V") K="$S/$CLAUDE_PID"; HAVE=1 ;; esac
 fi
 
-echo "{\"decision\":\"block\",\"reason\":\"${REASON}\"}"
+case "$EVENT" in
+Interrupt) [ -n "$HAVE" ] && put "$K.hold" esc; pass ;;         # nothing starts this session until the user writes again
+UserPromptSubmit)
+  prompt '<task-notification>' && pass                         # a wake or another background result, not the user
+  if [ -s "$K.hold" ] || [ -s "$K.again" ]; then               # the last turn was cut off: the agent may not have seen the announcement
+    clear "$K.hold"; clear "$K.again"; clear "$K.told"
+  fi
+  [ -n "$HAVE" ] && news && tell "$ID" || pass
+  esc "CCT: $N unread message(s) ($LABEL). Read them with cct_check_messages first."
+  printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$V"; pass ;;
+PreToolUse) ;;
+*) pass ;;
+esac
+
+field tool_name
+case "$V" in *cct_check_messages) CHECK=1 ;; ''|*cct_*|*__cct|ToolSearch) pass ;; esac
+if [ -n "$HAVE" ]; then
+  [ -z "$CHECK" ] && news || pass
+else old "$_CCT/pidmaps/${P}_"* || pass; fi
+subagent && pass                                               # it must not empty the inbox of its main agent
+[ -n "$LONG" ] && pass                                         # writing a long call again costs more than a later notice
+tell "$ID" || pass
+esc "CCT: $N unread message(s) ($LABEL). Call cct_check_messages, then repeat this call. This is normal, not an error."
+printf '{"decision":"block","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$V" "$V"

@@ -1,9 +1,9 @@
 ---
 kind: reference
 owner: cewinharhar
-sources: [os-extension.ts, os-mcp-extension.ts, cli.ts, test/test-os-*.py, shared/os-adapter-config.ts, docs/os.md, docs/DM_BODY_PROTOTYPE.md]
-verified: a45770dfa83e
-updated: 2026-12-02
+sources: [os-extension.ts, os-mcp-extension.ts, runtimes/**, ops/install/os.ts, shared/os-adapter-config.ts, docs/os.md, docs/DM_BODY_PROTOTYPE.md]
+verified: fc568373924c
+updated: 2026-12-27
 ---
 
 # os integration
@@ -22,9 +22,11 @@ os
 ```
 
 The host must retain these values; launcher settings are not exported back to the installer shell. The installer
-prints the resolved settings, MCP config, cache/onboarding and wrapper-state paths, and refuses writes under `.pi`.
-Runtime flags can be combined; without flags, installation selects Claude plus any detected Codex or os.
-`--project` applies to Claude only.
+prints the resolved settings, MCP config and wrapper-state paths, and refuses writes under `.pi`. Without these
+variables a plain `cct install` leaves os as it is, `cct install --os` fails, and `cct uninstall` stops before it
+changes anything while os still loads CCT.
+Runtime flags can be combined; without flags, installation selects Claude plus any detected Codex, os or grok.
+`--project` applies to Claude only: alone it selects only Claude, and a runtime named with it is changed globally.
 
 The outgoing formatter ships as CCT's `os-mcp-extension.ts`, which delegates to the verified original
 `pi-mcp-adapter@2.33.0` factory. No os-core or third-party file edits are needed. The installer replaces the
@@ -44,7 +46,7 @@ non-CCT registrations. Public extension APIs cannot preserve the original adapte
 and non-CCT renderers are unchanged; the wrapper is presentation only.
 
 Required adapter settings: `lifecycle: "keep-alive"`, `directTools: true`, `toolPrefix: "none"`,
-`env.CCT_RUNTIME: "os"`, `env.CCT_TOOL_SURFACE: "compact"`, `env.CCT_OS_INBOX_BODY: "1"`. The installer selects the
+`env.CCT_RUNTIME: "os"`, `env.CCT_OS_INBOX_BODY: "1"`. The installer selects the
 canonical `os-extension.ts` and replaces duplicate canonical or prototype entries; never load it alongside
 `os-inbox-extension.ts`. `PI_MCP_CONFIG_MODE=exclusive` avoids importing other clients' MCP configuration.
 
@@ -53,18 +55,17 @@ no model call or `/mcp reconnect cct` is needed. Direct tools appear after disco
 `cct_check_messages` and `cct`. Body delivery needs fresh, session/peer/producer-matched `.os-inbox` data; missing or
 stale data keeps manual recovery and does not acknowledge messages. Already delivered bodies need no check.
 Ordinary tools are never blocked by the os extension. `cct` with `action: status` gives the CCT peer ID and name,
-runtime, identity key and pool status. `cct_check_messages` stays the exact-named, zero-argument recovery tool and
-prefixes its results with `you: <id>/<name>`.
+pools, delivery and waking. `cct_check_messages` stays the exact-named, zero-argument recovery tool and prefixes its
+results with `you: <id>/<name>`.
 
-Compact tool descriptions and instructions are static across sessions, because the adapter metadata cache is
-shared. Never put per-session peer identity into a tool description or instruction; retrieve it from `cct` with
-`action: status`. The recovery tool description is static on both surfaces. The adapter's load-time connection is
-superseded by its session connection; multiple startup launches are normal and must settle to one live MCP process
-and one active peer per host. Global extension load order matters: `cct install --os` places the canonical CCT
-extension first in `settings.extensions`, de-duplicates it and preserves the order of other entries. Its synchronous
-human-input reservation then precedes later global async handlers, including the adapter. Earlier CLI, managed or
-project handlers can still run first; check the effective host order. An `eager` adapter also starts automatically
-but does not reconnect after a server exit.
+Tool descriptions and instructions are static across sessions, because the adapter metadata cache is shared. Never
+put per-session identity into them. The adapter's load-time connection is superseded by its session connection;
+multiple startup launches are normal and must settle to one live MCP process and one active peer per host. Global
+extension load order matters: `cct install --os` places the canonical CCT extension first in
+`settings.extensions`, de-duplicates it and preserves the order of other entries. Its synchronous human-input
+reservation then precedes later global async handlers, including the adapter. Earlier CLI, managed or project
+handlers can still run first; check the effective host order. An `eager` adapter also starts automatically but does
+not reconnect after a server exit.
 
 ## Footer
 
@@ -80,18 +81,17 @@ writes `~/.cct/pidmaps/os_session_<hostPid>` to the session ID (file A); the MCP
 `peerId|name|producer|ownerStart` (file B; the fourth field may be empty; the first two are unchanged and the
 producer is os only). Extension shutdown removes only A; MCP cleanup owns B. The CLI walks this ancestry even when a
 bash child has `PI_SESSION_ID`. Neither `PI_SESSION_ID` nor `CODEX_THREAD_ID` is a CCT address: in os use `cct` with
-`action: status`; legacy Claude and Codex use `cct_whoami` or `cct whoami`.
+`action: status`; other runtimes use the same action, or `cct whoami` in a shell.
 
-Missing markers degrade to `os-host:<pid>_<start>` with a diagnostic. Compact `cct` `status` reports the source and
-key; legacy `cct_whoami` reports it on Claude and Codex. Adapter `debug: true` also forwards the child's stderr
-diagnostic. Without B the extension reports direct-inbox unavailability and allows tools. Distinct resolved os
-session IDs stay distinct; a weak host key may be upgraded once the marker appears.
+A server registers when it has read the marker; a tool call waits up to 10 seconds for it, after which the server
+registers under a random `once:` key. Without file B the extension reports direct-inbox unavailability and allows
+tools.
 
-The resident server polls every two seconds; only the producer named in B publishes the mode-0600 `.os-inbox` body
-feed inside the private mode-0700 directory. Automatic owner takeover requires a successful peek, a B recheck and a
-verified exit or PID reuse; stale or missing metadata, a stalled live PID or an unknown process identity never
-justifies theft. Legacy `.os-notify` and unread flags stay intact. SQLite is authoritative; the body feed is bounded
-(20 DMs, 64 KiB of serialized bodies, 128 KiB overall) and is not a second queue. Oversized bodies stay manual.
+The broker tells the resident server about changes; only the producer named in B publishes the mode-0600 `.os-inbox`
+body feed inside the private mode-0700 directory. Stale or missing metadata, a stalled live PID or an unknown process
+identity never justifies taking over another producer's feed. SQLite is authoritative; the body feed is bounded (20
+messages, 64 KiB of serialized bodies, 128 KiB overall; pool messages in `poolMessages`) and is not a second queue.
+Oversized bodies stay manual.
 
 ## Delivery contract
 
@@ -99,10 +99,8 @@ Canonical `os-extension.ts` delivers actual bodies at idle and human starts and 
 boundaries. It records bounded late receipts only after an exact known envelope reached model context and a
 completed assistant response followed. History insertion, abort or error, and a compaction summary alone do not
 acknowledge. The server validates session, peer, producer and offered IDs, then performs the existing authenticated
-read. Failed receipts retry; shutdown drains the single poll and receipt worker and attempts a final receipt within
-its exit deadline. There is no fsync handoff, no exactly-once effect and no promise of semantic or task completion;
-a crash, or simultaneous manual and automatic reads, can replay. Existing broker peer-death cleanup is not
-crash-proof retention for a disconnected peer.
+read. Failed receipts retry; shutdown attempts one last receipt round, 2 s at most. There is no fsync handoff, no exactly-once effect and no promise of semantic or task completion;
+a crash, or simultaneous manual and automatic reads, can replay.
 
 The CCT message renderer shows sender and body only in the TUI; model guidance, raw IDs and nonce tags stay in
 provider and history content, not the terminal view. Incoming and outgoing cards use explicit `text` foreground and
@@ -112,9 +110,9 @@ broker confirmation, not that the recipient read it or finished a task. Only CCT
 transport and ACK semantics are unchanged. `shared/os-inbox-renderer.ts` uses the host-provided pi-tui.
 Renderer-only updates support `/reload` while idle, including history.
 
-Only non-system chat DMs with a null pool ID and name start idle TUI or RPC sessions; pool-directed messages (even a
-pool named `DM`), system and service messages, and throttle messages do not. Pool notices during ordinary work keep
-`cct_check_messages`. RPC embedders should expect unprompted requests. Print and JSON runs have no observer. Continue
+An idle TUI or RPC session is started by a non-system chat message that is a DM, or a pool message directed at this
+agent or marked `now`. `next` never starts a run; notices, service messages and pool messages without urgency wait
+for ordinary work. RPC embedders should expect unprompted requests. Print and JSON runs have no observer. Continue
 the user's authorized task: delivery does not cancel or complete it and does not tell the model to stop. Replies
 arrive automatically; do not poll only to wait for them.
 
@@ -124,7 +122,7 @@ resolved endpoint of `localhost`, IPv4 `127/8` or IPv6 `::1`, **not** authentica
 through loopback and SSH tunnels look local. Changes to the MCP child environment do not configure the host
 observer.
 
-There is no wake budget (since 0.2.8). A DM is delivered as soon as the agent rests: at a tool boundary, at the final
+There is no wake budget (since 0.2.8). A message is delivered as soon as the agent rests: at a tool boundary, at the final
 settle boundary, or within one second when the session is idle. No rate or streak limit applies and no human reset is
 needed. Each batch is offered once per run; a batch without a completed response is retried after settle with backoff
 (2s, doubling, capped at 60s). Transient failures never stop retries; a provider error that a retry cannot fix (an
@@ -148,17 +146,13 @@ Delivery contract and current limits (context order, older hosts, provider retry
 
 ## Tests
 
-`npm run test:os-identity` runs the source identity checks. Installed-runtime tests need an installed os launcher and
-adapter:
+`npm run test:os-identity` runs the source identity checks; `node test/run.mjs package` covers the installers.
+Installed-runtime tests need an installed os launcher and adapter:
 
 ```bash
+export CCT_OS_BIN=/absolute/path/to/os
 export CCT_OS_ADAPTER=/absolute/path/to/pi-mcp-adapter/index.ts
-python3 test/test-os-autostart.py
-python3 test/test-os-install-autostart.py
-python3 test/test-os-runtime-live.py
+node test/run.mjs os-host
 ```
 
-The default idle interval is 900 seconds; a lower `OS_IDLE_SECONDS` is a calibration run only. The harness uses an
-isolated broker and a synthetic HOME, records the actual flags and peer rows, and sends only local fixture messages.
-Use distinct `CCT_OS_TEST_PORT` values when running beside other E2E tests. An npm upgrade can replace the local os
-launcher symlink; reapply the launcher and verify its environment after upgrading.
+The harness uses an isolated broker and a synthetic HOME and sends only local fixture messages.

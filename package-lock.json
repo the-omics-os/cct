@@ -1,30 +1,29 @@
 {
   "name": "@omicsos/cct",
-  "version": "0.2.10",
+  "version": "0.3.0",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@omicsos/cct",
-      "version": "0.2.10",
+      "version": "0.3.0",
       "license": "MIT",
       "dependencies": {
         "@modelcontextprotocol/sdk": "1.30.1",
         "tsx": "4.23.15"
       },
       "bin": {
-        "cct": "bin/cct.mjs"
+        "cct": "bin/cct"
       },
       "devDependencies": {
         "@earendil-works/pi-tui": "1.0.0",
         "@opencode-ai/plugin": "~1.18.17",
-        "@types/node": "^22"
+        "@types/node": "^22",
+        "esbuild": "0.28.2",
+        "typescript": "^5.9"
       },
       "engines": {
         "node": ">=22.19.0"
-      },
-      "peerDependencies": {
-        "typescript": "^5"
       }
     },
     "node_modules/@ai-sdk/provider": {
@@ -1957,14 +1956,14 @@
       "resolved": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
       "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
       "license": "Apache-2.0",
-      "peer": true,
       "bin": {
         "tsc": "bin/tsc",
         "tsserver": "bin/tsserver"
       },
       "engines": {
         "node": ">=14.17"
-      }
+      },
+      "dev": true
     },
     "node_modules/undici-types": {
       "version": "6.21.0",
