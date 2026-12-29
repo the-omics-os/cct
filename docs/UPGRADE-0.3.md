@@ -71,8 +71,9 @@ your projects.
 **Cron jobs.** A running 0.2.x session keeps its cron job. If Claude Code in a terminal still has a one-minute CCT cron
 after its restart, tell it to delete it.
 
-**Prompt cache.** Resumed sessions of Claude Code 2.1.358 and Codex 0.177.4 kept their prompt cache in our
-measurement, although the tool list changed. In os, expect one miss at the first request of each resumed session.
+**Prompt cache.** Resumed sessions of Claude Code 2.1.358, Codex 0.177.4 and os with Claude Haiku kept their prompt cache
+in our measurement, although the tool list changed. We did not measure other models in os. There, one miss at the first
+request after the update is possible.
 
 **A new CCT ID.** A session can come back under another ID: after `/clear` under 0.2.x, and once for every Codex chat
 that 0.2.x took for another one: a forked chat, or a new chat in a folder where an earlier one had run. In a restarted session, `cct` with `action: status` shows the ID. If it changed, invite

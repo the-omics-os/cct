@@ -3,8 +3,9 @@
 ## 0.3.0
 
 Update and rollback: [docs/UPGRADE-0.3.md](docs/UPGRADE-0.3.md). The tool list and
-instructions changed. Resumed sessions of Claude Code 2.1.358 and Codex 0.177.4 kept their prompt cache when measured;
-os has one prompt-cache miss at the first request of each resumed session.
+instructions changed. Resumed sessions of Claude Code 2.1.358, Codex 0.177.4 and os with Claude Haiku kept their
+prompt cache when measured. Other models in os were not measured; there, one miss at the first request after the
+update is possible.
 
 ### Added
 
